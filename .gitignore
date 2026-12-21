@@ -1,0 +1,16 @@
+# API keys - never commit
+.env
+env
+*.env
+
+# Local data and caches
+*.sqlite
+chroma_docx_db*/
+__pycache__/
+*.pyc
+
+# Editor and backups
+.idea/
+.vscode/
+backup/
+.ipynb_checkpoints/

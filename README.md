@@ -1,6 +1,6 @@
 # Final Project – Advanced AI
 
-Final project for the Advanced AI course: NLP theory, a vector database with ChromaDB, and a RAG pipeline that answers questions about a Word document.
+Final project for the Advanced AI course: NLP theory, a vector database with ChromaDB, a RAG pipeline that answers questions about a Word document, and a restaurant AI agent that books tables and sends n8n notifications.
 
 ## Contents
 
@@ -9,6 +9,7 @@ Final project for the Advanced AI course: NLP theory, a vector database with Chr
 | 1 – Theory | `פרויקט גמר - משימה ראשונה שאלות תאורטיות.pdf` | Answers to theoretical NLP questions (tokenization, stemming vs. lemmatization, TF-IDF and more) |
 | 2 – Vector Database | `Final_project_Assignment_2_Vector_database.ipynb` | Semantic search over movie descriptions with ChromaDB |
 | 3 – RAG with a Word Document | `Final_project_Assignment_3_RAG - Chat with a Word Document.ipynb` | RAG pipeline that loads a `.docx`, stores it in ChromaDB and answers questions about it with an LLM |
+| 4 – Restaurant AI Agent + n8n | [`Assignment_4_Restaurant_AI_Agent/`](Assignment_4_Restaurant_AI_Agent/) | Chatbot that books, updates and cancels tables in SQLite, checks real menus and opening hours online, and notifies n8n |
 
 ---
 
@@ -77,6 +78,18 @@ In question 5 the model lists "the accelerationist approach" as a third policy a
 4. Update the two file paths in the first cell (`load_dotenv(...)` and `Docx2txtLoader(...)`) to point to where your `env` file and the `.docx` file are.
 5. Run the cells in order.
 
+## Assignment 4 – Restaurant AI Agent + n8n
+
+A Hebrew chatbot, in a Gradio web UI or the terminal, that manages table reservations stored in SQLite. Full details are in the [assignment folder's README](Assignment_4_Restaurant_AI_Agent/README.md) (in Hebrew).
+
+- **Intent routing:** Gemini classifies each message as reservation, update, cancellation, my bookings, menu, hours or general.
+- **Detail extraction:** Gemini pulls the restaurant, name, date, time, party size, phone, seating area and special requests from natural language, over several messages if needed.
+- **Real restaurant data:** menu and opening-hours questions are answered with Google Search through Gemini, with sources. Bookings are checked against the restaurant's real opening hours for that day.
+- **Bookings in SQLite:** `book_reservation()`, `cancel_reservation()` (soft delete), `get_reservations()`, plus update, seat availability per restaurant and area, and lookup by phone.
+- **n8n webhooks:** every booking, cancellation and reminder is POSTed to n8n with an `event` field. The call has a 5-second timeout and never crashes the chatbot.
+- **Reminders:** 3 hours before the booking, or 15 minutes after it was made if that is less than 3 hours ahead. Changing the date or time schedules a new reminder.
+- **Tests:** 44 automated tests that run without calling Gemini.
+
 ## Tech stack
 
-Python · LangChain · ChromaDB · Google Gemini · SentenceTransformers · Jupyter Notebook
+Python · LangChain · ChromaDB · Google Gemini · SentenceTransformers · Jupyter Notebook · Gradio · SQLite · n8n
