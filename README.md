@@ -8,7 +8,7 @@ Final project for the Advanced AI course: NLP theory, a vector database with Chr
 |---|---|---|
 | 1 – Theory | `פרויקט גמר - משימה ראשונה שאלות תאורטיות.pdf` | Answers to theoretical NLP questions (tokenization, stemming vs. lemmatization, TF-IDF and more) |
 | 2 – Vector Database | `Final_project_Assignment_2_Vector_database.ipynb` | Semantic search over movie descriptions with ChromaDB |
-| 3 – RAG with a Word Document | `Final_project_Assignment_3_RAG - Chat with a Word Document.ipynb` | RAG pipeline that loads a `.docx`, stores it in ChromaDB and answers questions about it with an LLM |
+| 3 – RAG with a Word Document | [`Assignment_3_RAG_Word_Document/`](Assignment_3_RAG_Word_Document/) | RAG pipeline that loads a `.docx`, stores it in ChromaDB and answers questions about it with an LLM |
 | 4 – Restaurant AI Agent + n8n | [`Assignment_4_Restaurant_AI_Agent/`](Assignment_4_Restaurant_AI_Agent/) | Chatbot that books, updates and cancels tables in SQLite, checks real menus and opening hours online, and notifies n8n |
 
 ---
@@ -23,6 +23,8 @@ Final project for the Advanced AI course: NLP theory, a vector database with Chr
 ---
 
 ## Assignment 3 – RAG: Chat with a Word Document
+
+All files for this assignment are in [`Assignment_3_RAG_Word_Document/`](Assignment_3_RAG_Word_Document/): the notebook `Final_project_Assignment_3_RAG - Chat with a Word Document.ipynb`, the document, and the screenshots.
 
 ### Pipeline
 
@@ -48,7 +50,7 @@ A 7-page economic review of AI's impact on the global economy, the labor market 
 6. How could AI affect people's personal finances, such as wages, prices and pensions?
 7. Which types of work are least likely to be replaced by AI, according to the document?
 
-Screenshots of the answers and retrieved context are included in the repository (`צילום מסך תשובות LLM ...png`).
+Screenshots of the answers and retrieved context are in [`Assignment_3_RAG_Word_Document/screenshots/`](Assignment_3_RAG_Word_Document/screenshots/).
 
 ### Note on the LLM provider
 
