@@ -133,39 +133,39 @@ OWNER_TELEGRAM_CHAT_ID=מזהה-השיחה-של-בעל-המסעדה
 
 **1. פתיחה בשיחה של בעל המסעדה, ובקשת הזמנה בהודעה אחת. "ללא בקשות מיוחדות" זוהה, והבוט שואל רק על מייל:**
 
-![טלגרם 1](screenshots/08_telegram_01.png)
+![טלגרם 1](screenshots/telegram/01.png)
 
 **2. סיכום לאישור, "ההזמנה נשמרה!", והאישור מ-`n8n` עם קישור ליומן:**
 
-![טלגרם 2](screenshots/08_telegram_02.png)
+![טלגרם 2](screenshots/telegram/02.png)
 
 **3. הודעה לבעל המסעדה על ההזמנה החדשה, ורשימת "הזמנות להיום":**
 
-![טלגרם 3](screenshots/08_telegram_03.png)
+![טלגרם 3](screenshots/telegram/03.png)
 
 **4. כל הזמנה עם הסטטוס שלה והכפתורים לסימון הגעה:**
 
-![טלגרם 4](screenshots/08_telegram_04.png)
+![טלגרם 4](screenshots/telegram/04.png)
 
 **5. "הגיעו חלק": הבוט שואל כמה הגיעו, וההזמנה מתעדכנת ל"הגיעו 1 מתוך 2":**
 
-![טלגרם 5](screenshots/08_telegram_05.png)
+![טלגרם 5](screenshots/telegram/05.png)
 
 **6. הזמנה נוספת, לבדיקת התזכורת:**
 
-![טלגרם 6](screenshots/08_telegram_06.png)
+![טלגרם 6](screenshots/telegram/06.png)
 
 **7. ביטול: הבוט שואל את הטלפון לפני שהוא מציג הזמנות:**
 
-![טלגרם 7](screenshots/08_telegram_07.png)
+![טלגרם 7](screenshots/telegram/07.png)
 
 **8. בחירת הזמנה במילים ("של יום רביעי"), חרטה, ושאלה על קינוחים באמצע הזמנה:**
 
-![טלגרם 8](screenshots/08_telegram_08.png)
+![טלגרם 8](screenshots/telegram/08.png)
 
 **9. הבוט עונה על הקינוחים וחוזר לשאלה שבאמצע ההזמנה, ו"עזוב" עוצר בלי לשמור:**
 
-![טלגרם 9](screenshots/08_telegram_09.png)
+![טלגרם 9](screenshots/telegram/09.png)
 
 ## מגבלות
 
