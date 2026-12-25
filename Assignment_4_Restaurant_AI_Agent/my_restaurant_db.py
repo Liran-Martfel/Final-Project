@@ -197,6 +197,34 @@ def initialize_database(db_path: str = "my_restaurant.sqlite") -> None:
         if "telegram_chat_id" not in columns:
             # The customer's Telegram chat, so n8n can message them. Set only for Telegram bookings.
             conn.execute("ALTER TABLE reservations ADD COLUMN telegram_chat_id TEXT")
+        if "attendance" not in columns:
+            # Marked by the owner: 'arrived' or 'no_show'. NULL until someone marks it.
+            conn.execute("ALTER TABLE reservations ADD COLUMN attendance TEXT")
+        if "arrived_guests" not in columns:
+            # How many people actually came, when it differs from party_size.
+            conn.execute("ALTER TABLE reservations ADD COLUMN arrived_guests INTEGER")
+        # Every booking, update and cancellation, with its local time, for the owner's summaries.
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS booking_events (
+                id             INTEGER PRIMARY KEY AUTOINCREMENT,
+                reservation_id INTEGER NOT NULL,
+                event          TEXT NOT NULL,
+                happened_at    TEXT NOT NULL,
+                description    TEXT NOT NULL
+            )
+            """
+        )
+        # The summaries already sent, so each one is sent once, even by two programs.
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS summaries_sent (
+                kind       TEXT NOT NULL,
+                period_end TEXT NOT NULL,
+                PRIMARY KEY (kind, period_end)
+            )
+            """
+        )
         _seed_if_empty(conn)
         conn.execute(f"PRAGMA user_version = {DEMO_DATA_VERSION}")
 
@@ -537,3 +565,134 @@ def mark_reminder_sent(db_path: str, reservation_id: int) -> bool:
             (reservation_id,)
         )
         return cursor.rowcount == 1
+
+
+# ---------- Activity log and owner summaries ----------
+
+def log_event(db_path: str, reservation_id: int, event: str, description: str,
+              at: datetime = None) -> None:
+    """Record a booking, update or cancellation for the owner's summaries.
+
+    Args:
+        db_path: Path to the SQLite file.
+        reservation_id: The booking.
+        event: "reservation", "update" or "cancellation".
+        description: One line about what happened, in Hebrew.
+        at: When it happened. Defaults to now; tests pass a fixed value.
+    """
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "INSERT INTO booking_events (reservation_id, event, happened_at, description)"
+            " VALUES (?, ?, ?, ?)",
+            (reservation_id, event, (at or datetime.now()).strftime(TIME_FORMAT), description),
+        )
+
+
+def get_events(db_path: str, start: datetime, end: datetime) -> List[Dict[str, Any]]:
+    """Return the activity after start and up to end, oldest first.
+
+    Args:
+        db_path: Path to the SQLite file.
+        start: The start of the period, not included.
+        end: The end of the period, included.
+
+    Returns:
+        One dict per event, with reservation_id, event, happened_at and description.
+    """
+    with sqlite3.connect(db_path) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT * FROM booking_events WHERE happened_at > ? AND happened_at <= ? ORDER BY id",
+            (start.strftime(TIME_FORMAT), end.strftime(TIME_FORMAT)),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def claim_summary(db_path: str, kind: str, period_end: datetime) -> bool:
+    """Mark a summary as sent, so it is sent only once.
+
+    Args:
+        db_path: Path to the SQLite file.
+        kind: "daily" or "weekly".
+        period_end: The end of the summary's period.
+
+    Returns:
+        True if this call claimed it, False if it was already sent.
+    """
+    with sqlite3.connect(db_path) as conn:
+        cursor = conn.execute(
+            "INSERT OR IGNORE INTO summaries_sent (kind, period_end) VALUES (?, ?)",
+            (kind, period_end.strftime(TIME_FORMAT)),
+        )
+        return cursor.rowcount == 1
+
+
+ATTENDANCE = ("arrived", "no_show")
+PERIOD_FORMAT = "%Y-%m-%d %H:%M"
+
+
+def set_attendance(db_path: str, reservation_id: int, attendance: str | None,
+                   arrived_guests: int = None) -> dict | None:
+    """Mark whether the customers of a confirmed booking arrived.
+
+    Args:
+        db_path: Path to the SQLite file.
+        reservation_id: The booking.
+        attendance: "arrived", "no_show", or None to remove the mark.
+        arrived_guests: With "arrived": how many people came, when not all of the booking.
+
+    Returns:
+        The booking, or None if no confirmed booking has this ID.
+    """
+    if attendance is not None and attendance not in ATTENDANCE:
+        raise ValueError(f"attendance must be one of {ATTENDANCE}")
+    if attendance != "arrived":
+        arrived_guests = None
+    with sqlite3.connect(db_path) as conn:
+        conn.row_factory = sqlite3.Row
+        cursor = conn.execute(
+            "UPDATE reservations SET attendance = ?, arrived_guests = ?"
+            " WHERE id = ? AND status = 'confirmed'",
+            (attendance, arrived_guests, reservation_id),
+        )
+        if cursor.rowcount != 1:
+            return None
+        return dict(conn.execute("SELECT * FROM reservations WHERE id = ?",
+                                 (reservation_id,)).fetchone())
+
+
+def get_bookings_between(db_path: str, start: datetime, end: datetime) -> List[Dict[str, Any]]:
+    """Return every booking, cancelled ones too, whose time is after start and up to end.
+
+    A cancelled booking also gets cancelled_at, from the activity log, or None if it
+    was cancelled before the log existed.
+
+    Args:
+        db_path: Path to the SQLite file.
+        start: Not included.
+        end: Included.
+
+    Returns:
+        One dict per booking, ordered by date and time.
+    """
+    with sqlite3.connect(db_path) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT r.*, (SELECT MAX(e.happened_at) FROM booking_events e"
+            "             WHERE e.reservation_id = r.id AND e.event = 'cancellation')"
+            "        AS cancelled_at"
+            " FROM reservations r"
+            " WHERE r.date || ' ' || r.time > ? AND r.date || ' ' || r.time <= ?"
+            " ORDER BY r.date, r.time",
+            (start.strftime(PERIOD_FORMAT), end.strftime(PERIOD_FORMAT)),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_reservation(db_path: str, reservation_id: int) -> dict | None:
+    """Return one confirmed booking, or None."""
+    with sqlite3.connect(db_path) as conn:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute("SELECT * FROM reservations WHERE id = ? AND status = 'confirmed'",
+                           (reservation_id,)).fetchone()
+    return dict(row) if row else None

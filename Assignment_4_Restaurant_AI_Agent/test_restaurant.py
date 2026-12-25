@@ -12,7 +12,14 @@ from datetime import date, datetime, timedelta
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 
 import my_restaurant_db as db
-from my_restaurant_chatbot import RestaurantChatbot, normalize_phone, send_reminders
+from my_restaurant_chatbot import (
+    RestaurantChatbot,
+    normalize_phone,
+    send_reminders,
+    send_summaries,
+    summary_periods,
+)
+from my_restaurant_summary import build_summary, period_stats, service_day
 
 
 def next_day(weekday: int) -> str:
@@ -186,7 +193,7 @@ class RestaurantTest(unittest.TestCase):
 
     def test_update_confirmation_lists_the_changes(self):
         self.book()
-        reply = self.say("תעביר ל-20:00", "update", time="20:00")
+        reply = self.say("תעביר ל-20:00", "update", phone=PHONE, time="20:00")
         self.assertIn("במקום בשעה 19:00, ההזמנה עכשיו בשעה 20:00", reply)
 
     def test_second_booking_on_the_same_day_gets_a_warning(self):
@@ -269,7 +276,7 @@ class RestaurantTest(unittest.TestCase):
 
     def test_update_changes_only_what_was_asked(self):
         self.book()
-        self.assertIn("לעדכן את הזמנה", self.say("תעביר פנימה, 5", "update", party_size=5, area="inside"))
+        self.assertIn("לעדכן את ההזמנה?", self.say("תעביר פנימה, 5", "update", phone=PHONE, party_size=5, area="inside"))
         self.say("כן")
         booking = self.active()[0]
         self.assertEqual((booking["party_size"], booking["area"], booking["time"]),
@@ -277,7 +284,7 @@ class RestaurantTest(unittest.TestCase):
 
     def test_update_ignores_the_seats_of_the_same_booking(self):
         self.book(party_size=8, area="bar")
-        self.assertIn("לעדכן את הזמנה", self.say("ל-9", "update", party_size=9))
+        self.assertIn("לעדכן את ההזמנה?", self.say("ל-9", "update", phone=PHONE, party_size=9))
 
     def test_a_stranger_cannot_reach_the_booking(self):
         self.book()
@@ -289,7 +296,7 @@ class RestaurantTest(unittest.TestCase):
 
     def test_cancel_after_confirmation(self):
         self.book()
-        self.assertIn("לבטל?", self.say("תבטל", "cancellation"))
+        self.assertIn("לבטל?", self.say("תבטל", "cancellation", phone=PHONE))
         self.assertEqual(len(self.active()), 1)
         self.assertIn("בוטלה", self.say("כן"))
         self.assertEqual(self.active(), [])
@@ -298,30 +305,63 @@ class RestaurantTest(unittest.TestCase):
     def test_several_bookings_ask_which_one(self):
         self.book()
         self.book(time="20:00")
-        self.assertIn("מה מספר ההזמנה", self.say("תבטל", "cancellation"))
-        self.assertIn("הזמנה 2", self.say("2", "general", reservation_id=2))
+        reply = self.say("תבטל", "cancellation", phone=PHONE)
+        self.assertIn("איזו הזמנה? כתוב את המספר שלה ברשימה:", reply)
+        self.assertIn("2. לירן", reply)
+        self.assertIn("בשעה 20:00", self.say("2", "general", reservation_id=2))
+        self.say("כן")
+        self.assertEqual([b["id"] for b in self.active()], [1])
+
+    def test_customer_choice_is_the_list_position(self):
+        self.book(time="20:00")   # Booking 1, at 20:00.
+        self.book(time="19:00")   # Booking 2, at 19:00: first in the list, sorted by time.
+        self.say("תבטל", "cancellation", phone=PHONE)
+        self.assertIn("בשעה 19:00", self.say("1", "general", reservation_id=1))
         self.say("כן")
         self.assertEqual([b["id"] for b in self.active()], [1])
 
     def test_my_bookings_during_a_booking_keeps_it(self):
         self.book(time="20:00", party_size=6)
         reply = self.start_booking(time="19:30")
-        self.assertIn("כבר יש לך הזמנה באותו יום בשעה 20:00 (הזמנה 1)", reply)
+        self.assertIn("כבר יש לך הזמנה באותו יום, בשעה 20:00", reply)
+        self.assertNotIn("הזמנה 1", reply)
         reply = self.say("איזו הזמנה יש לי כבר?", "my_bookings")
-        self.assertIn("הזמנה 1", reply)
+        self.assertIn("בשעה 20:00, 6 סועדים", reply)
         self.assertIn("נחזור לבקשה שלך: לאשר את ההזמנה", reply)
         self.assertIn("נשמרה", self.say("כן"))
         self.assertEqual(len(self.active()), 2)
 
-    def test_phone_is_remembered_after_a_new_request(self):
-        self.start_booking()
-        self.say("לא")
-        reply = self.say("מה ההזמנות שלי?", "my_bookings")
-        self.assertNotIn("מה מספר הטלפון", reply)
+    def test_new_request_asks_for_the_phone_again(self):
+        # Privacy: a phone number given for one request is not used to show or change
+        # bookings in another request, since it may belong to someone else.
+        self.book()
+        reply = self.say("תבטל את ההזמנה על שם לירן", "cancellation")
+        self.assertEqual(reply, "מה מספר הטלפון שבהזמנה?")
+        self.assertIn("הזמנות שלך", self.say("מה ההזמנות שלי?", "my_bookings", phone=PHONE))
+
+    def test_no_special_request_in_another_answer(self):
+        reply = self.say("תזמין", "reservation", customer_name="לירן", phone=PHONE,
+                         date=SUNDAY, time="19:00", party_size=2, area="inside",
+                         no_special_request=True)
+        self.assertNotIn("בקשה מיוחדת", reply)
+
+    def test_today_command_wordings(self):
+        from my_restaurant_chatbot import is_today_command
+        for text in ("הזמנות היום", "הזמנות להיום", "מי מגיע היום", "ההזמנות של היום", "היום"):
+            self.assertTrue(is_today_command(text), text)
+        for text in ("אני רוצה להזמין שולחן להיום בשעה 19:00", "מה יש היום בתפריט המיוחד שלכם"):
+            self.assertFalse(is_today_command(text), text)
 
     def test_my_bookings(self):
         self.book()
-        self.assertIn("הזמנה 1", self.say("מה ההזמנות שלי?", "my_bookings"))
+        reply = self.say("מה ההזמנות שלי?", "my_bookings", phone=PHONE)
+        self.assertIn("בשעה 19:00", reply)
+        self.assertNotIn("הזמנה 1", reply)  # Customers do not see the internal numbers.
+
+    def test_owner_sees_booking_numbers(self):
+        self.book()
+        self.bot.is_owner = True
+        self.assertIn("הזמנה 1", self.say("מה ההזמנות שלי?", "my_bookings", phone=PHONE))
 
     # ---------- Notifying n8n ----------
 
@@ -344,7 +384,7 @@ class RestaurantTest(unittest.TestCase):
         events = []
         self.bot._notify_n8n = lambda data, event: events.append((event, data))
         self.book()
-        self.say("תעביר לשעה 20:00", "update", time="20:00")
+        self.say("תעביר לשעה 20:00", "update", phone=PHONE, time="20:00")
         self.say("כן")
         event, data = events[-1]
         self.assertEqual(event, "update")
@@ -446,6 +486,90 @@ class RestaurantTest(unittest.TestCase):
         self.assertEqual(calls, [("getUpdates", {"offset": 42, "timeout": 0})])
         lock.close.assert_called_once()
 
+    # ---------- Owner buttons in Telegram ----------
+
+    def telegram_owner(self):
+        """Set up the Telegram module for the owner's chat, with Telegram calls recorded."""
+        import my_restaurant_telegram as telegram
+        from unittest import mock
+        calls = []
+        def fake_call(token, method, **params):
+            calls.append((method, params))
+            return {"message_id": 1}
+        for patch in (mock.patch.object(telegram, "call", fake_call),
+                      mock.patch.object(telegram, "DB_PATH", self.path),
+                      mock.patch.dict(os.environ, {"OWNER_TELEGRAM_CHAT_ID": "100"})):
+            patch.start()
+            self.addCleanup(patch.stop)
+        telegram.bots.clear()
+        telegram.waiting_for_guests.clear()
+        return telegram, calls
+
+    def press(self, telegram, data, chat="100"):
+        """Simulate a button press."""
+        telegram.on_button("token", {"id": "q", "data": data, "from": {"id": int(chat)},
+                                     "message": {"chat": {"id": int(chat)}, "message_id": 55}})
+
+    def test_card_has_buttons_until_marked(self):
+        import my_restaurant_telegram as telegram
+        booking = {"id": 7, "time": "20:00", "customer_name": "לירן", "party_size": 12,
+                   "area": "inside", "attendance": None}
+        text, buttons = telegram.booking_card(booking)
+        self.assertTrue(text.startswith("⏳ 20:00 · לירן · 12 סועדים"))
+        self.assertEqual(len(buttons["inline_keyboard"]), 2)
+        text, buttons = telegram.booking_card({**booking, "attendance": "arrived", "arrived_guests": 5})
+        self.assertIn("הגיעו 5 מתוך 12", text)
+        self.assertEqual(buttons["inline_keyboard"][0][0]["callback_data"], "att:7:clear")
+
+    def test_owner_buttons_mark_and_clear(self):
+        telegram, calls = self.telegram_owner()
+        number = self.add_booking(date.today().isoformat(), "12:00", 4)
+        self.press(telegram, f"att:{number}:arrived")
+        self.assertEqual(db.get_reservation(self.path, number)["attendance"], "arrived")
+        edited = [p for m, p in calls if m == "editMessageText"][-1]
+        self.assertIn("כולם הגיעו", edited["text"])
+        self.press(telegram, f"att:{number}:clear")
+        self.assertIsNone(db.get_reservation(self.path, number)["attendance"])
+
+    def test_some_came(self):
+        telegram, calls = self.telegram_owner()
+        number = self.add_booking(date.today().isoformat(), "12:00", 12)
+        self.press(telegram, f"att:{number}:partial")
+        self.assertIn("הוזמנו 12", [p for m, p in calls if m == "sendMessage"][-1]["text"])
+        telegram.handle_message("token", "100", "5")
+        booking = db.get_reservation(self.path, number)
+        self.assertEqual((booking["attendance"], booking["arrived_guests"]), ("arrived", 5))
+        self.assertIn("הגיעו 5 מתוך 12", [p for m, p in calls if m == "editMessageText"][-1]["text"])
+
+    def test_customer_cannot_press_owner_buttons(self):
+        telegram, calls = self.telegram_owner()
+        number = self.add_booking(date.today().isoformat(), "12:00", 4)
+        self.press(telegram, f"att:{number}:arrived", chat="200")
+        self.assertIsNone(db.get_reservation(self.path, number)["attendance"])
+        self.assertIn("רק בעל המסעדה", calls[-1][1]["text"])
+
+    def test_owner_today_list_sends_one_message_per_booking(self):
+        telegram, calls = self.telegram_owner()
+        now = datetime.now()
+        soon = now + timedelta(minutes=30)
+        if soon.hour >= 22 or soon.date() != now.date():
+            self.skipTest("too close to the end of the day")
+        self.add_booking(soon.date().isoformat(), soon.strftime("%H:%M"), 3)
+        self.add_booking(soon.date().isoformat(), soon.strftime("%H:%M"), 2)
+        telegram.handle_message("token", "100", "הזמנות היום")
+        sent = [p for m, p in calls if m == "sendMessage"]
+        self.assertIn("2 הזמנות, 5 סועדים", sent[0]["text"])
+        self.assertEqual(sum("reply_markup" in p for p in sent), 2)
+
+    def test_summary_counts_people_who_came(self):
+        self.add_booking("2027-01-13", "19:00", 12)
+        number = db.get_bookings_between(self.path, datetime(2027, 1, 12, 22),
+                                         datetime(2027, 1, 13, 22))[0]["id"]
+        db.set_attendance(self.path, number, "arrived", 5)
+        summary = build_summary(self.path, "daily", datetime(2027, 1, 12, 22),
+                                datetime(2027, 1, 13, 22), "Eat meat")
+        self.assertIn("✅ הגיעו: 1 (5 סועדים מתוך 12 שהוזמנו)", summary["text"])
+
     def test_long_telegram_message_is_split(self):
         import my_restaurant_telegram as telegram
         from unittest import mock
@@ -524,6 +648,191 @@ class RestaurantTest(unittest.TestCase):
         db.cancel_reservation(self.path, number)
         self.assertEqual(self.due(minutes_from_now=16), [])
 
+    # ---------- Owner summaries ----------
+
+    def test_actions_are_logged(self):
+        self.book()
+        self.say("תעביר ל-20:00", "update", phone=PHONE, time="20:00")
+        self.say("כן")
+        self.say("תבטל", "cancellation", phone=PHONE)
+        self.say("כן")
+        events = db.get_events(self.path, datetime.now() - timedelta(hours=1), datetime.now())
+        self.assertEqual([e["event"] for e in events], ["reservation", "update", "cancellation"])
+        self.assertIn("במקום בשעה 19:00, ההזמנה עכשיו בשעה 20:00", events[1]["description"])
+
+    def test_daily_period_is_22_to_22(self):
+        start, end = summary_periods(datetime(2027, 1, 13, 22, 5))["daily"]
+        self.assertEqual((start, end), (datetime(2027, 1, 12, 22), datetime(2027, 1, 13, 22)))
+        start, end = summary_periods(datetime(2027, 1, 13, 21, 59))["daily"]
+        self.assertEqual(end, datetime(2027, 1, 12, 22))
+
+    def test_weekly_period_ends_on_saturday_night(self):
+        start, end = summary_periods(datetime(2027, 1, 16, 22, 1))["weekly"]  # A Saturday.
+        self.assertEqual(end, datetime(2027, 1, 16, 22))
+        self.assertEqual(start, datetime(2027, 1, 9, 22))
+        self.assertEqual(summary_periods(datetime(2027, 1, 18, 10))["weekly"][1],
+                         datetime(2027, 1, 16, 22))
+
+    def add_booking(self, day, time, guests=2, status="confirmed", attendance=None,
+                    cancelled_at=None):
+        """Insert a booking directly, for the summary tests."""
+        import sqlite3
+        number = db.book_reservation(self.path, "לקוח", day, time, guests, PHONE)
+        with sqlite3.connect(self.path) as conn:
+            conn.execute("UPDATE reservations SET status = ?, attendance = ? WHERE id = ?",
+                         (status, attendance, number))
+        if cancelled_at:
+            db.log_event(self.path, number, "cancellation", "בוטלה", at=cancelled_at)
+        return number
+
+    def test_period_counts_bookings_by_their_time(self):
+        self.add_booking("2027-01-12", "21:00")             # Before the period.
+        self.add_booking("2027-01-13", "19:00", 4, attendance="arrived")
+        self.add_booking("2027-01-13", "20:00", 2, attendance="no_show")
+        self.add_booking("2027-01-13", "21:30", 3)          # Not marked.
+        self.add_booking("2027-01-13", "20:30", 5, status="cancelled",
+                         cancelled_at=datetime(2027, 1, 13, 19))   # Last-minute.
+        self.add_booking("2027-01-13", "22:30")             # The next day's summary.
+        stats = period_stats(self.path, datetime(2027, 1, 12, 22), datetime(2027, 1, 13, 22))
+        self.assertEqual((stats["bookings"], stats["guests"]), (4, 14))
+        self.assertEqual((stats["arrived"], stats["arrived_guests"]), (1, 4))
+        self.assertEqual((stats["no_show"], stats["unmarked"], stats["cancelled"]), (1, 1, 1))
+        self.assertEqual(stats["last_minute"], 1)
+        self.assertEqual(stats["expected_guests"], 9)
+
+    def test_early_cancellation_is_not_last_minute(self):
+        self.add_booking("2027-01-13", "20:00", status="cancelled",
+                         cancelled_at=datetime(2027, 1, 10, 12))
+        stats = period_stats(self.path, datetime(2027, 1, 12, 22), datetime(2027, 1, 13, 22))
+        self.assertEqual((stats["cancelled"], stats["last_minute"]), (1, 0))
+
+    def test_late_booking_belongs_to_the_next_day(self):
+        self.assertEqual(service_day({"date": "2027-01-13", "time": "22:30"}), "2027-01-14")
+        self.assertEqual(service_day({"date": "2027-01-13", "time": "22:00"}), "2027-01-13")
+        self.assertEqual(service_day({"date": "2027-01-14", "time": "01:00"}), "2027-01-14")
+
+    def test_daily_summary_text(self):
+        self.add_booking("2027-01-13", "19:00", 4, attendance="arrived")
+        self.add_booking("2027-01-14", "20:00", 6)          # Tomorrow.
+        summary = build_summary(self.path, "daily", datetime(2027, 1, 12, 22),
+                                datetime(2027, 1, 13, 22), "Eat meat")
+        self.assertEqual(summary["subject"], "סיכום יומי - Eat meat - 13.01.2027")
+        self.assertIn("✅ הגיעו: 1 (4 סועדים)", summary["text"])
+        self.assertIn("📌 מחר: 1 הזמנות, 6 סועדים", summary["text"])
+        self.assertIn('dir="rtl"', summary["html"])
+
+    def test_empty_summary_says_so(self):
+        summary = build_summary(self.path, "daily", datetime(2027, 1, 12, 22),
+                                datetime(2027, 1, 13, 22), "Eat meat")
+        self.assertIn("לא היו הזמנות בתקופה הזו", summary["text"])
+
+    def test_weekly_summary_compares_with_last_week(self):
+        self.add_booking("2027-01-08", "20:00", 2, status="cancelled")   # Last week.
+        self.add_booking("2027-01-08", "20:00", 2, attendance="arrived")
+        self.add_booking("2027-01-15", "20:00", 8, attendance="arrived")  # This week.
+        self.add_booking("2027-01-14", "20:00", 4, attendance="no_show")
+        summary = build_summary(self.path, "weekly", datetime(2027, 1, 9, 22),
+                                datetime(2027, 1, 16, 22), "Eat meat")
+        self.assertIn("📉 אחוז ביטולים: 0% (שבוע שעבר: 50%)", summary["text"])
+        self.assertIn("📉 אחוז אי-הגעה, מתוך ההזמנות שסומנו: 50% (שבוע שעבר: 0%)", summary["text"])
+        self.assertIn("🔥 היום העמוס: שישי 15.01 (8 סועדים)", summary["text"])
+        self.assertIn("השוואה לשבוע שעבר", summary["html"])
+
+    def test_html_escapes_customer_text(self):
+        number = self.add_booking("2027-01-13", "19:00")
+        db.log_event(self.path, number, "reservation", "<script>", at=datetime(2027, 1, 13, 9))
+        summary = build_summary(self.path, "daily", datetime(2027, 1, 12, 22),
+                                datetime(2027, 1, 13, 22), "<b>Eat</b>")
+        self.assertNotIn("<b>Eat</b>", summary["html"])
+
+    # ---------- Owner commands ----------
+
+    def owner(self):
+        """Return a chatbot for the owner's chat."""
+        bot = RestaurantChatbot(self.path, is_owner=True)
+        bot.llm = None
+        return bot
+
+    def test_owner_marks_arrivals(self):
+        first = self.add_booking((date.today() - timedelta(days=1)).isoformat(), "19:00", 4)
+        second = self.add_booking((date.today() - timedelta(days=1)).isoformat(), "20:00", 2)
+        reply = self.owner().answer(f"הגיע {first}")
+        self.assertIn("הגיעו", reply)
+        reply = self.owner().answer(f"לא הגיע {second}, 999")
+        self.assertIn("לא הגיעו", reply)
+        self.assertIn("לא מצאתי הזמנה פעילה מספר 999", reply)
+        marks = {b["id"]: b["attendance"] for b in db.get_reservations(self.path)}
+        self.assertEqual(marks, {first: "arrived", second: "no_show"})
+
+    def test_future_booking_cannot_be_marked(self):
+        number = self.add_booking((date.today() + timedelta(days=5)).isoformat(), "20:00")
+        reply = self.owner().answer(f"לא הגיע {number}")
+        self.assertIn("אפשר לסמן רק הזמנות של היום", reply)
+        self.assertIsNone(db.get_reservations(self.path)[0]["attendance"])
+
+    def test_mark_can_be_removed(self):
+        number = self.add_booking((date.today() + timedelta(days=5)).isoformat(), "20:00",
+                                  attendance="no_show")
+        self.assertIn("נמחק", self.owner().answer(f"מחק סימון {number}"))
+        self.owner().answer(f"הגיע {number}")
+        self.assertIn("נמחק", self.owner().answer(f"בטל סימון {number}"))
+        self.assertIsNone(db.get_reservations(self.path)[0]["attendance"])
+
+    def test_mark_without_a_number_asks_for_it(self):
+        self.assertIn("איזו הזמנה", self.owner().answer("הגיע"))
+
+    def test_customers_cannot_mark_arrivals(self):
+        number = self.add_booking((date.today() + timedelta(days=1)).isoformat(), "19:00")
+        self.bot.llm = None
+        self.bot.answer(f"הגיע {number}")
+        self.assertIsNone(db.get_reservations(self.path)[0]["attendance"])
+
+    def test_owner_sees_todays_bookings(self):
+        now = datetime.now()
+        soon = now + timedelta(minutes=30)
+        if soon.hour >= 22 or soon.date() != now.date():
+            self.skipTest("too close to the end of the day")
+        self.add_booking(soon.date().isoformat(), soon.strftime("%H:%M"), 3)
+        reply = self.owner().answer("הזמנות היום")
+        self.assertIn("3 סועדים", reply)
+        self.assertIn("לא סומן", reply)
+        self.assertIn("לסימון, כותבים פעולה ומספר הזמנה:\nהגיע 1", reply)
+
+    def test_summaries_are_sent_once(self):
+        sent = []
+        self.bot._notify_n8n = lambda data, event: sent.append((event, data))
+        os.environ["OWNER_EMAIL"] = "owner@example.com"
+        self.addCleanup(os.environ.pop, "OWNER_EMAIL", None)
+        saturday_night = datetime(2027, 1, 16, 22, 1)
+        send_summaries(self.path, self.bot, now=saturday_night)
+        send_summaries(self.path, self.bot, now=saturday_night + timedelta(minutes=1))
+        self.assertEqual([event for event, _ in sent], ["daily_summary", "weekly_summary"])
+        self.assertEqual(sent[0][1]["owner_email"], "owner@example.com")
+
+    def test_only_daily_on_other_days(self):
+        sent = []
+        self.bot._notify_n8n = lambda data, event: sent.append(event)
+        os.environ["OWNER_EMAIL"] = "owner@example.com"
+        self.addCleanup(os.environ.pop, "OWNER_EMAIL", None)
+        send_summaries(self.path, self.bot, now=datetime(2027, 1, 13, 22, 1))  # Wednesday.
+        self.assertEqual(sent, ["daily_summary"])
+
+    def test_summary_missed_for_too_long_is_skipped(self):
+        sent = []
+        self.bot._notify_n8n = lambda data, event: sent.append(event)
+        os.environ["OWNER_EMAIL"] = "owner@example.com"
+        self.addCleanup(os.environ.pop, "OWNER_EMAIL", None)
+        send_summaries(self.path, self.bot, now=datetime(2027, 1, 13, 8))   # 10 hours late.
+        send_summaries(self.path, self.bot, now=datetime(2027, 1, 14, 16))  # 18 hours late.
+        self.assertEqual(sent, ["daily_summary"])
+
+    def test_no_summary_without_an_owner_email(self):
+        sent = []
+        self.bot._notify_n8n = lambda data, event: sent.append(event)
+        os.environ.pop("OWNER_EMAIL", None)
+        send_summaries(self.path, self.bot, now=datetime(2027, 1, 13, 22, 1))
+        self.assertEqual(sent, [])
+
     # ---------- Menu and database ----------
 
     def test_menu_filter(self):
@@ -581,6 +890,24 @@ class RestaurantTest(unittest.TestCase):
     def test_restaurant_name_question_without_a_key(self):
         self.bot.llm = None
         self.assertIn(db.DETAILS_ROW[0], self.bot.answer("מה השם של המסעדה?"))
+
+    def test_hours_answer_knows_today(self):
+        from unittest import mock
+        import my_restaurant_chatbot as chatbot
+
+        class FixedNow(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls(2026, 12, 25, 18, 1)  # Friday, open 18:00-02:00.
+
+        self.bot.llm = None
+        with mock.patch.object(chatbot, "datetime", FixedNow):
+            self.assertIn("עכשיו: יום שישי 25.12.2026, השעה 18:01. המסעדה פתוחה עכשיו.",
+                          self.bot.answer("עד מתי אתם פתוחים היום?"))
+            FixedNow.now = classmethod(lambda cls, tz=None: cls(2026, 12, 26, 1, 0))
+            self.assertIn("פתוחה עכשיו", self.bot._now_line())   # Friday night, after midnight.
+            FixedNow.now = classmethod(lambda cls, tz=None: cls(2026, 12, 26, 12, 0))
+            self.assertIn("סגורה עכשיו", self.bot._now_line())   # Saturday noon.
 
     def test_hours_without_a_key_show_the_details(self):
         self.bot.llm = None

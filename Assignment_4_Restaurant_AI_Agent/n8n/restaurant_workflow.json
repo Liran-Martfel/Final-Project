@@ -1,0 +1,932 @@
+{
+  "name": "Final_Project_Restrant_bot",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "restaurant",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.3,
+      "position": [
+        -752,
+        -48
+      ],
+      "id": "c07fbd17-6f53-443e-a2ca-8779d1d8cb9d",
+      "name": "Webhook",
+      "webhookId": "94008a2a-4a35-459b-983c-a5ec6460eef0"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "2ff1e1cc-9793-4d46-b77f-689886251ca3",
+              "leftValue": "={{ $json.body.event }}",
+              "rightValue": "reservation",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        -528,
+        -48
+      ],
+      "id": "74e950f5-e9cc-4f2c-b15c-4280828f0147",
+      "name": "If reservation",
+      "notes": "Is reservation"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "61ace981-5ab4-48ee-8df9-e1210f38e4a8",
+              "leftValue": "={{ $json.body.event }}",
+              "rightValue": "cancellation",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        -304,
+        -32
+      ],
+      "id": "31adaf42-e7c0-4584-af21-9cbbaf1cdd1a",
+      "name": "If cancellation"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "88498910-8cfa-48c7-ba21-2b8909d5ec5f",
+              "leftValue": "={{ $json.body.event }}",
+              "rightValue": "reminder",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        -128,
+        160
+      ],
+      "id": "8648ebf2-3611-4b8c-bd5a-5dd787494d65",
+      "name": "‏If reminder"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "=הזמנת מקום למסעדת {{ $json.body.restaurant }}\nשם המזמין: {{ $json.body.customer_name }}\nבתאריך: {{ DateTime.fromISO($json.body.date).toFormat('dd.MM.yyyy') }}\nבשעה: {{ $json.body.time }}\nכמות מוזמנים: {{ $json.body.party_size }}\nמקום ישיבה: {{ $json.body.area_name }}{{ $json.body.notes ? '\\nבקשה מיוחדת: ' + $json.body.notes : '' }}\nנתראה (:",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        -144,
+        -400
+      ],
+      "id": "088e250e-e890-42bb-bbdb-b6d60c998d7b",
+      "name": "Booking message"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "=הזמנה למסעדת {{ $json.body.restaurant }} על שם {{ $json.body.customer_name }} ב-{{ DateTime.fromISO($json.body.date).toFormat('dd.MM.yyyy') }} בשעה {{ $json.body.time }} בוטלה בהצלחה",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        -128,
+        -48
+      ],
+      "id": "73095df5-388b-4eb7-8b0d-abf6564707eb",
+      "name": "Cancellation message"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "=תזכורת להזמנת מקום במסעדת {{ $json.body.restaurant }}\nשם המזמין: {{ $json.body.customer_name }}\nבתאריך: {{ DateTime.fromISO($json.body.date).toFormat('dd.MM.yyyy') }}\nבשעה: {{ $json.body.time }}\nכמות מוזמנים: {{ $json.body.party_size }}\nמקום ישיבה: {{ $json.body.area_name }}{{ $json.body.notes ? '\\nבקשה מיוחדת: ' + $json.body.notes : '' }}\nמחכים לך (:",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        112,
+        144
+      ],
+      "id": "8f72c18a-cfd4-4cce-9204-0c4ad71e5f6c",
+      "name": "Reminder message"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "=ההזמנה שלך למסעדת {{ $json.body.restaurant }} עודכנה.\n{{ $json.body.changes_text }}\n\nפרטי ההזמנה המעודכנים:\nשם המזמין: {{ $json.body.customer_name }}\nבתאריך: {{ DateTime.fromISO($json.body.date).toFormat('dd.MM.yyyy') }}\nבשעה: {{ $json.body.time }}\nכמות מוזמנים: {{ $json.body.party_size }}\nמקום ישיבה: {{ $json.body.area_name }}{{ $json.body.notes ? '\\nבקשה מיוחדת: ' + $json.body.notes : '' }}\nנתראה (:",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        112,
+        448
+      ],
+      "id": "d000bbfc-0ead-4a08-9767-d4dcf28b4c73",
+      "name": "Update message"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.body.email }}",
+        "subject": "=אישור הזמנה - {{ $json.body.restaurant }}",
+        "emailType": "text",
+        "message": "=הזמנת מקום למסעדת {{ $json.body.restaurant }} שם המזמין: {{ $json.body.customer_name }} בתאריך: {{ DateTime.fromISO($json.body.date).toFormat('dd.MM.yyyy') }} בשעה: {{ $json.body.time }} כמות מוזמנים: {{ $json.body.party_size }} מקום ישיבה: {{ $json.body.area_name }}{{ $json.body.notes ? '\\nבקשה מיוחדת: ' + $json.body.notes : '' }} \nלהוספת ההזמנה ליומן Google:\n{{ 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent('הזמנה במסעדת ' + $json.body.restaurant) + '&dates=' + DateTime.fromISO($json.body.date + 'T' + $json.body.time).toFormat(\"yyyyMMdd'T'HHmmss\") + '/' + DateTime.fromISO($json.body.date + 'T' + $json.body.time).plus({hours: 2}).toFormat(\"yyyyMMdd'T'HHmmss\") + '&ctz=Asia/Jerusalem&location=' + encodeURIComponent($json.body.restaurant) + '&details=' + encodeURIComponent('על שם ' + $json.body.customer_name + ', כמות מוזמנים: ' + $json.body.party_size) }}\nנתראה (:",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.3,
+      "position": [
+        320,
+        -416
+      ],
+      "id": "eabe75b1-c2e3-42db-a14d-7021fb777478",
+      "name": "Booking - email",
+      "webhookId": "d96d9031-8e9a-408a-a713-ac64a1637a65",
+      "retryOnFail": true,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "nGGvVeYeZI6pvY0m",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.body.telegram_chat_id }}",
+        "text": "={{ (() => {\n  const b = $json.body;\n  const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n  const start = DateTime.fromISO(b.date + 'T' + b.time);\n  const url = 'https://calendar.google.com/calendar/render?action=TEMPLATE'\n    + '&text=' + encodeURIComponent('הזמנה במסעדת ' + b.restaurant)\n    + '&dates=' + start.toFormat(\"yyyyMMdd'T'HHmmss\") + '/' + start.plus({hours: 2}).toFormat(\"yyyyMMdd'T'HHmmss\")\n    + '&ctz=Asia/Jerusalem'\n    + '&location=' + encodeURIComponent(b.restaurant)\n    + '&details=' + encodeURIComponent('על שם ' + b.customer_name + ', כמות מוזמנים: ' + b.party_size);\n  return [\n    'הזמנת מקום למסעדת ' + esc(b.restaurant),\n    'שם המזמין: ' + esc(b.customer_name),\n    'בתאריך: ' + start.toFormat('dd.MM.yyyy'),\n    'בשעה: ' + b.time,\n    'כמות מוזמנים: ' + b.party_size,\n    'מקום ישיבה: ' + b.area_name,\n    b.notes ? 'בקשה מיוחדת: ' + esc(b.notes) : null,\n    '',\n    '<a href=\"' + esc(url) + '\">📅 להוספת ההזמנה ליומן Google</a>',\n    '',\n    'נתראה (:'\n  ].filter(line => line !== null).join('\\n');\n})() }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.3,
+      "position": [
+        320,
+        -592
+      ],
+      "id": "101fb1f7-7a54-45b8-a051-dd8b7268e579",
+      "name": "Booking - telegram",
+      "webhookId": "e8142607-d062-4efe-a09c-a9e74371c9ba",
+      "retryOnFail": true,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "telegramApi": {
+          "id": "BAufjS9MQGVLBXy2",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.body.email }}",
+        "subject": "=עדכון הזמנה - {{ $json.body.restaurant }}",
+        "emailType": "text",
+        "message": "=ההזמנה שלך למסעדת {{ $json.body.restaurant }} עודכנה. {{ $json.body.changes_text }}  פרטי ההזמנה המעודכנים: שם המזמין: {{ $json.body.customer_name }} בתאריך: {{ DateTime.fromISO($json.body.date).toFormat('dd.MM.yyyy') }} בשעה: {{ $json.body.time }} כמות מוזמנים: {{ $json.body.party_size }} מקום ישיבה: {{ $json.body.area_name }}{{ $json.body.notes ? '\\nבקשה מיוחדת: ' + $json.body.notes : '' }}\nאם הוספת את ההזמנה הקודמת ליומן, מחק אותה והוסף את המעודכנת:\nלהוספת ההזמנה ליומן Google:\n{{ 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent('הזמנה במסעדת ' + $json.body.restaurant) + '&dates=' + DateTime.fromISO($json.body.date + 'T' + $json.body.time).toFormat(\"yyyyMMdd'T'HHmmss\") + '/' + DateTime.fromISO($json.body.date + 'T' + $json.body.time).plus({hours: 2}).toFormat(\"yyyyMMdd'T'HHmmss\") + '&ctz=Asia/Jerusalem&location=' + encodeURIComponent($json.body.restaurant) + '&details=' + encodeURIComponent('על שם ' + $json.body.customer_name + ', כמות מוזמנים: ' + $json.body.party_size) }}\nנתראה (:",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.3,
+      "position": [
+        560,
+        512
+      ],
+      "id": "72e025aa-37e3-4630-b1d5-fb0ab8a5e2d5",
+      "name": "Update - email",
+      "webhookId": "48203c83-3c94-461d-a088-d9caff0496ea",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "nGGvVeYeZI6pvY0m",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "3c17fa4b-ce9d-4588-841b-e35d8e83a634",
+              "leftValue": "={{ $json.body.telegram_chat_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        112,
+        -576
+      ],
+      "id": "58564212-6bca-4204-86d5-f832e383744c",
+      "name": "Have telegram - booking"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "4ea179c4-ca87-406d-9ad4-18353d71d437",
+              "leftValue": "={{ $json.body.email }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        112,
+        -400
+      ],
+      "id": "518af1a7-9841-47b6-8747-461d7cc0c3cd",
+      "name": "Have Email - booking"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "470403a2-599c-449a-bce0-04cb82907006",
+              "leftValue": "={{ $json.body.telegram_chat_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        320,
+        368
+      ],
+      "id": "759cbfb8-ecbd-4cde-8304-ed423c7b0f88",
+      "name": "Have telegram - update"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "662d9c15-cbe4-4be1-b898-8b74cba8d8bf",
+              "leftValue": "={{ $json.body.email }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        320,
+        528
+      ],
+      "id": "df022d7d-1730-4810-8c1c-5581ff5c9b66",
+      "name": "Have email - update"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "fdf4d47b-c76b-4a13-a8cf-66c860536034",
+              "leftValue": "={{ $json.body.telegram_chat_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        112,
+        -208
+      ],
+      "id": "425bf76f-57b6-44f4-8ef2-9f8fa7237d89",
+      "name": "Have telegram  - cancellation"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "fdf4d47b-c76b-4a13-a8cf-66c860536034",
+              "leftValue": "={{ $json.body.email }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        112,
+        -48
+      ],
+      "id": "728932db-a959-465e-8d5a-95b33f28b5ef",
+      "name": "Have email - cancellation"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.body.telegram_chat_id }}",
+        "text": "={{ (() => {\n  const b = $json.body;\n  const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n  return [\n    'תזכורת להזמנת מקום במסעדת ' + esc(b.restaurant),\n    'שם המזמין: ' + esc(b.customer_name),\n    'בתאריך: ' + DateTime.fromISO(b.date).toFormat('dd.MM.yyyy'),\n    'בשעה: ' + b.time,\n    'כמות מוזמנים: ' + b.party_size,\n    'מקום ישיבה: ' + b.area_name,\n    b.notes ? 'בקשה מיוחדת: ' + esc(b.notes) : null,\n    '',\n    'מחכים לך (:'\n  ].filter(line => line !== null).join('\\n');\n})() }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.3,
+      "position": [
+        560,
+        128
+      ],
+      "id": "0c9ba6c0-d46f-498e-a8c5-c43d42a3f1b5",
+      "name": "Reminder - telegram",
+      "webhookId": "e92f4562-7990-4d6a-bdf3-894f97eb20da",
+      "retryOnFail": true,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "telegramApi": {
+          "id": "BAufjS9MQGVLBXy2",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "470403a2-599c-449a-bce0-04cb82907006",
+              "leftValue": "={{ $json.body.telegram_chat_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        320,
+        144
+      ],
+      "id": "6160ad4f-4f76-4f19-bc03-19b822ae3403",
+      "name": "Have telegram - reminder"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.body.telegram_chat_id }}",
+        "text": "={{ (() => {\n  const b = $json.body;\n  const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n  const start = DateTime.fromISO(b.date + 'T' + b.time);\n  const url = 'https://calendar.google.com/calendar/render?action=TEMPLATE'\n    + '&text=' + encodeURIComponent('הזמנה במסעדת ' + b.restaurant)\n    + '&dates=' + start.toFormat(\"yyyyMMdd'T'HHmmss\") + '/' + start.plus({hours: 2}).toFormat(\"yyyyMMdd'T'HHmmss\")\n    + '&ctz=Asia/Jerusalem'\n    + '&location=' + encodeURIComponent(b.restaurant)\n    + '&details=' + encodeURIComponent('על שם ' + b.customer_name + ', כמות מוזמנים: ' + b.party_size);\n  return [\n    'ההזמנה שלך למסעדת ' + esc(b.restaurant) + ' עודכנה.',\n    esc(b.changes_text),\n    '',\n    'פרטי ההזמנה המעודכנים:',\n    'שם המזמין: ' + esc(b.customer_name),\n    'בתאריך: ' + start.toFormat('dd.MM.yyyy'),\n    'בשעה: ' + b.time,\n    'כמות מוזמנים: ' + b.party_size,\n    'מקום ישיבה: ' + b.area_name,\n    b.notes ? 'בקשה מיוחדת: ' + esc(b.notes) : null,\n    '',\n    'אם הוספת את ההזמנה הקודמת ליומן, מחק אותה והוסף את המעודכנת:',\n    '<a href=\"' + esc(url) + '\">📅 להוספת ההזמנה המעודכנת ליומן Google</a>',\n    '',\n    'נתראה (:'\n  ].filter(line => line !== null).join('\\n');\n})() }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.3,
+      "position": [
+        560,
+        352
+      ],
+      "id": "6fcc8f22-b42b-475d-bd80-deb5e68e03ed",
+      "name": "Update - telegram",
+      "webhookId": "f3930cce-af5f-483c-ab0a-fc0aea50ef8b",
+      "retryOnFail": true,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "telegramApi": {
+          "id": "BAufjS9MQGVLBXy2",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "2b54d657-d8f3-40ee-8935-3a22e1d2868d",
+              "leftValue": "={{ $json.body.event }}",
+              "rightValue": "reminder",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        -512,
+        432
+      ],
+      "id": "f84281ca-96d5-4435-896b-741081ceb3ed",
+      "name": "Not reminder"
+    },
+    {
+      "parameters": {
+        "chatId": "=YOUR_CHAT_ID",
+        "text": "={{ (() => {\n  const b = $json.body;\n  const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n  const titles = {reservation: '🆕 הזמנה חדשה', update: '✏️ הזמנה עודכנה', cancellation: '❌ הזמנה בוטלה'};\n  const day = DateTime.fromISO(b.date).setLocale('he').toFormat('cccc dd.MM.yyyy');\n  return [\n    titles[b.event] + ' מספר ' + b.id,\n    esc(b.customer_name) + ', ' + b.contact,\n    day + ' בשעה ' + b.time,\n    b.party_size + ' סועדים, ' + b.area_name,\n    b.notes ? 'בקשה מיוחדת: ' + esc(b.notes) : null,\n    b.event === 'update' ? '\\nמה השתנה:\\n' + esc(b.changes_text) : null\n  ].filter(line => line !== null).join('\\n');\n})() }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.3,
+      "position": [
+        -288,
+        416
+      ],
+      "id": "6ddb1b9d-424e-440a-84d6-4e3fe44861f1",
+      "name": "Owner - telegram",
+      "webhookId": "a11c0028-519e-428c-8e36-9ecd005f626f",
+      "alwaysOutputData": false,
+      "retryOnFail": true,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "telegramApi": {
+          "id": "BAufjS9MQGVLBXy2",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.body.email }}",
+        "subject": "=ביטול הזמנה - {{ $json.body.restaurant }}",
+        "emailType": "text",
+        "message": "=הזמנה למסעדת {{ $json.body.restaurant }} על שם {{ $json.body.customer_name }} ב-{{ DateTime.fromISO($json.body.date).toFormat('dd.MM.yyyy') }} בשעה {{ $json.body.time }} בוטלה בהצלחה\n\nאם הוספת את ההזמנה ליומן Google, אפשר למחוק אותה משם.\n",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.3,
+      "position": [
+        320,
+        -64
+      ],
+      "id": "7f7c5d1f-2e1f-4e63-9a5c-b9fe0011e84d",
+      "name": "Cancellation - email",
+      "webhookId": "04c65df8-f3f3-4637-baba-b129c32f9d78",
+      "retryOnFail": true,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "nGGvVeYeZI6pvY0m",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.body.telegram_chat_id }}",
+        "text": "={{ (() => {\n  const b = $json.body;\n  const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n  return [\n    'הזמנה למסעדת ' + esc(b.restaurant) + ' על שם ' + esc(b.customer_name)\n      + ' ב-' + DateTime.fromISO(b.date).toFormat('dd.MM.yyyy') + ' בשעה ' + b.time + ' בוטלה בהצלחה',\n    '',\n    'אם הוספת את ההזמנה ליומן Google, אפשר למחוק אותה משם.'\n  ].join('\\n');\n})() }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.3,
+      "position": [
+        320,
+        -224
+      ],
+      "id": "cb30a4bb-9212-45c1-8f2f-9aab1c9bac1c",
+      "name": "Cancellation - telegram",
+      "webhookId": "401f6e6a-3e78-426d-a79c-dcbedba027aa",
+      "retryOnFail": true,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "telegramApi": {
+          "id": "BAufjS9MQGVLBXy2",
+          "name": "Telegram account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "If reservation",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Not reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If reservation": {
+      "main": [
+        [
+          {
+            "node": "Booking message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "If cancellation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If cancellation": {
+      "main": [
+        [
+          {
+            "node": "Cancellation message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "‏If reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "‏If reminder": {
+      "main": [
+        [
+          {
+            "node": "Reminder message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Update message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Booking message": {
+      "main": [
+        [
+          {
+            "node": "Have Email - booking",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Have telegram - booking",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cancellation message": {
+      "main": [
+        [
+          {
+            "node": "Have email - cancellation",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Have telegram  - cancellation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update message": {
+      "main": [
+        [
+          {
+            "node": "Have email - update",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Have telegram - update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Booking - email": {
+      "main": [
+        []
+      ]
+    },
+    "Update - email": {
+      "main": [
+        []
+      ]
+    },
+    "Booking - telegram": {
+      "main": [
+        []
+      ]
+    },
+    "Have telegram - booking": {
+      "main": [
+        [
+          {
+            "node": "Booking - telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Have Email - booking": {
+      "main": [
+        [
+          {
+            "node": "Booking - email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Have telegram - update": {
+      "main": [
+        [
+          {
+            "node": "Update - telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Have email - update": {
+      "main": [
+        [
+          {
+            "node": "Update - email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Have telegram  - cancellation": {
+      "main": [
+        [
+          {
+            "node": "Cancellation - telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Have email - cancellation": {
+      "main": [
+        [
+          {
+            "node": "Cancellation - email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reminder message": {
+      "main": [
+        [
+          {
+            "node": "Have telegram - reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Have telegram - reminder": {
+      "main": [
+        [
+          {
+            "node": "Reminder - telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update - telegram": {
+      "main": [
+        []
+      ]
+    },
+    "Not reminder": {
+      "main": [
+        [
+          {
+            "node": "Owner - telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cancellation - email": {
+      "main": [
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "nodeGroups": [],
+  "tags": []
+}
