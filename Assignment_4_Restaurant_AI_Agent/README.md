@@ -99,6 +99,10 @@ OWNER_TELEGRAM_CHAT_ID=מזהה-השיחה-של-בעל-המסעדה
 
 ![workflow](screenshots/00_n8n_workflow.png)
 
+**הרצות ב-`n8n`: ה-Webhook מקבל את האירועים, וכל ההרצות הצליחו:**
+
+![הרצות](screenshots/07_n8n_executions.png)
+
 **אישור הזמנה במייל, עם קישור ליומן:**
 
 ![אישור הזמנה](screenshots/01_booking_email.png)
