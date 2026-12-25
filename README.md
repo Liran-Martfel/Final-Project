@@ -7,13 +7,15 @@ Final project for the Advanced AI course: NLP theory, a vector database with Chr
 | Assignment | File | Description |
 |---|---|---|
 | 1 – Theory | [`Final_project_Assignment_1_Theory_Questions.pdf`](Final_project_Assignment_1_Theory_Questions.pdf) | Answers to theoretical NLP questions (tokenization, stemming vs. lemmatization, TF-IDF and more) |
-| 2 – Vector Database | `Final_project_Assignment_2_Vector_database.ipynb` + [`Assignment_2_screenshots/`](Assignment_2_screenshots/) | Semantic search over movie descriptions with ChromaDB |
+| 2 – Vector Database | [`Assignment_2_Vector_Database/`](Assignment_2_Vector_Database/) | Semantic search over movie descriptions with ChromaDB |
 | 3 – RAG with a Word Document | [`Assignment_3_RAG_Word_Document/`](Assignment_3_RAG_Word_Document/) | RAG pipeline that loads a `.docx`, stores it in ChromaDB and answers questions about it with an LLM |
 | 4 – Restaurant AI Agent + n8n | [`Assignment_4_Restaurant_AI_Agent/`](Assignment_4_Restaurant_AI_Agent/) | Restaurant booking chatbot (Telegram, Gradio) with SQLite and an n8n workflow that sends Telegram, email and owner summaries |
 
 ---
 
 ## Assignment 2 – Vector Database
+
+All files for this assignment are in [`Assignment_2_Vector_Database/`](Assignment_2_Vector_Database/): the notebook `Final_project_Assignment_2_Vector_database.ipynb` and the screenshots.
 
 - Stores 26 movie descriptions, with year and genre metadata, in a ChromaDB collection.
 - Uses local embeddings (`all-MiniLM-L6-v2` via SentenceTransformers). No API key is needed.
@@ -22,9 +24,9 @@ Final project for the Advanced AI course: NLP theory, a vector database with Chr
 
 **Query results with distances** (screenshots of the notebook output):
 
-![Queries 1-3](Assignment_2_screenshots/query_results_1.png)
-![Queries 4-6](Assignment_2_screenshots/query_results_2.png)
-![Queries 7-8](Assignment_2_screenshots/query_results_3.png)
+![Queries 1-3](Assignment_2_Vector_Database/screenshots/query_results_1.png)
+![Queries 4-6](Assignment_2_Vector_Database/screenshots/query_results_2.png)
+![Queries 7-8](Assignment_2_Vector_Database/screenshots/query_results_3.png)
 
 ---
 
