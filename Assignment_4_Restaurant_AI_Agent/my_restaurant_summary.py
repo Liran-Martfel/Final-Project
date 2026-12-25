@@ -188,20 +188,30 @@ def build_summary(db_path: str, kind: str, start: datetime, end: datetime,
 
 
 def _bar_rows(rows: list) -> str:
-    """HTML table rows with a horizontal bar each: rows of (label, value, color, max)."""
+    """HTML table rows with a horizontal bar each: rows of (label, value, color, max).
+
+    The bars are table cells with a bgcolor, not styled divs: email programs such as
+    Gmail drop much of a page's CSS, but they all keep table cells and their colors.
+    """
     out = []
     for label, value, color, top in rows:
-        width = 0 if not top else max(2, round(100 * value / top)) if value else 0
+        width = 0 if not top or not value else max(2, round(100 * value / top))
+        if width:
+            rest = f'<td width="{100 - width}%" style="font-size:0">&nbsp;</td>' if width < 100 else ""
+            bar = ('<table width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
+                   f'<td width="{width}%" height="16" bgcolor="{color}" style="font-size:0">&nbsp;</td>'
+                   f"{rest}</tr></table>")
+        else:
+            bar = "&nbsp;"
         out.append(
             "<tr>"
             f'<td style="padding:3px 8px;white-space:nowrap">{html.escape(label)}</td>'
-            '<td style="padding:3px 0;width:100%">'
-            f'<div style="background:{color};height:16px;width:{width}%;'
-            'border-radius:3px"></div></td>'
-            f'<td style="padding:3px 8px;font-weight:bold">{value}</td>'
+            f'<td width="100%" style="padding:3px 0">{bar}</td>'
+            f'<td style="padding:3px 8px;font-weight:bold">{"" if value is None else value}</td>'
             "</tr>"
         )
-    return '<table style="width:100%;border-collapse:collapse">' + "".join(out) + "</table>"
+    return ('<table width="100%" cellpadding="0" cellspacing="0" border="0" dir="rtl">'
+            + "".join(out) + "</table>")
 
 
 def _html(title, restaurant, start, end, stats, upcoming, previous, next_label, text) -> str:

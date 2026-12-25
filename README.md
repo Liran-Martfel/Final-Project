@@ -9,7 +9,7 @@ Final project for the Advanced AI course: NLP theory, a vector database with Chr
 | 1 – Theory | `פרויקט גמר - משימה ראשונה שאלות תאורטיות.pdf` | Answers to theoretical NLP questions (tokenization, stemming vs. lemmatization, TF-IDF and more) |
 | 2 – Vector Database | `Final_project_Assignment_2_Vector_database.ipynb` | Semantic search over movie descriptions with ChromaDB |
 | 3 – RAG with a Word Document | [`Assignment_3_RAG_Word_Document/`](Assignment_3_RAG_Word_Document/) | RAG pipeline that loads a `.docx`, stores it in ChromaDB and answers questions about it with an LLM |
-| 4 – Restaurant AI Agent + n8n | [`Assignment_4_Restaurant_AI_Agent/`](Assignment_4_Restaurant_AI_Agent/) | Chatbot that books, updates and cancels tables in SQLite, checks real menus and opening hours online, and notifies n8n |
+| 4 – Restaurant AI Agent + n8n | [`Assignment_4_Restaurant_AI_Agent/`](Assignment_4_Restaurant_AI_Agent/) | Restaurant booking chatbot (Telegram, Gradio) with SQLite and an n8n workflow that sends Telegram, email and owner summaries |
 
 ---
 
@@ -82,16 +82,18 @@ In question 5 the model lists "the accelerationist approach" as a third policy a
 
 ## Assignment 4 – Restaurant AI Agent + n8n
 
-A Hebrew chatbot, in a Gradio web UI or the terminal, that manages table reservations stored in SQLite. Full details are in the [assignment folder's README](Assignment_4_Restaurant_AI_Agent/README.md) (in Hebrew).
+The booking system of one restaurant (Eat meat), with a Hebrew chatbot in a Telegram bot, a Gradio web UI or the terminal. Bookings are stored in SQLite, and every event is sent to an n8n workflow that notifies the customer and the owner. Full details, with screenshots, are in the [assignment folder's README](Assignment_4_Restaurant_AI_Agent/README.md) (in Hebrew).
 
-- **Intent routing:** Gemini classifies each message as reservation, update, cancellation, my bookings, menu, hours or general.
-- **Detail extraction:** Gemini pulls the restaurant, name, date, time, party size, phone, seating area and special requests from natural language, over several messages if needed.
-- **Real restaurant data:** menu and opening-hours questions are answered with Google Search through Gemini, with sources. Bookings are checked against the restaurant's real opening hours for that day.
-- **Bookings in SQLite:** `book_reservation()`, `cancel_reservation()` (soft delete), `get_reservations()`, plus update, seat availability per restaurant and area, and lookup by phone.
-- **n8n webhooks:** every booking, cancellation and reminder is POSTed to n8n with an `event` field. The call has a 5-second timeout and never crashes the chatbot.
-- **Reminders:** 3 hours before the booking, or 15 minutes after it was made if that is less than 3 hours ahead. Changing the date or time schedules a new reminder.
-- **Tests:** 44 automated tests that run without calling Gemini.
+- **Intent routing:** Gemini classifies each message as reservation, update, cancellation, my bookings, menu, hours, goodbye or general.
+- **Detail extraction:** Gemini pulls the name, date, time, party size, phone, seating area, special requests and email from natural language, over several messages if needed.
+- **Restaurant data from the database:** the name, menu, details and opening hours come from SQLite. Menu questions are answered by filtering the menu with SQL and letting Gemini phrase the answer (RAG over structured data). Bookings are checked against the opening hours, with the last booking an hour before closing.
+- **Bookings in SQLite:** `book_reservation()`, `cancel_reservation()` (soft delete), `get_reservations()`, plus updates, seats per area, lookup by phone, and an activity log.
+- **n8n workflow** (`n8n/restaurant_workflow.json`): a webhook routes each event with IF nodes. Customers get Telegram messages and HTML emails with an "add to Google Calendar" link; the owner gets a Telegram message for every booking, update and cancellation. All sending nodes retry on failure.
+- **Reminders:** 3 hours before the booking, or 15 minutes after it was made if that is less than 3 hours ahead.
+- **Owner tools:** attendance buttons in Telegram (all came, no show, some came), and daily and weekly email summaries with arrivals, no-shows, last-minute cancellations, a comparison with last week and charts.
+- **Privacy:** booking numbers are shown only to the owner, and every new request asks for the phone again.
+- **Tests:** 101 automated tests that run without calling Gemini.
 
 ## Tech stack
 
-Python · LangChain · ChromaDB · Google Gemini · SentenceTransformers · Jupyter Notebook · Gradio · SQLite · n8n
+Python · LangChain · ChromaDB · Google Gemini · SentenceTransformers · Jupyter Notebook · Gradio · SQLite · n8n · Docker · Telegram Bot API
