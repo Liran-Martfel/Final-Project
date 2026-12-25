@@ -1,4 +1,8 @@
-"""מסך צ'אט בדפדפן. מריצים את הקובץ הזה במקום את הטרמינל."""
+"""A chat screen in the browser, for the restaurant chatbot.
+
+Run:
+    py my_restaurant_gradio.py
+"""
 import threading
 from pathlib import Path
 
@@ -11,12 +15,21 @@ from my_restaurant_db import initialize_database
 FOLDER = Path(__file__).parent
 DB_PATH = str(FOLDER / "my_restaurant.sqlite")
 
-# לכל חלון דפדפן יש צ'אטבוט משלו, כדי שבקשות של אנשים שונים לא יתערבבו
+# One chatbot per browser session, so requests of different people never mix.
 bots = {}
 
 
 def chat(message, history, request: gr.Request):
-    """Gradio calls this function for every message the user sends."""
+    """Answer one message. Gradio calls this for every message the user sends.
+
+    Args:
+        message: The user's message.
+        history: The conversation so far. Unused: each chatbot keeps its own state.
+        request: The Gradio request, used to tell browser sessions apart.
+
+    Returns:
+        The chatbot's reply.
+    """
     if request.session_hash not in bots:
         bots[request.session_hash] = RestaurantChatbot(DB_PATH)
     try:
@@ -37,5 +50,6 @@ demo = gr.ChatInterface(
 if __name__ == "__main__":
     load_dotenv(FOLDER / ".env")
     initialize_database(DB_PATH)
-    threading.Thread(target=reminder_loop, args=(DB_PATH,), daemon=True).start()  # בודק תזכורות פעם בדקה
+    # Check for due reminders once a minute, in the background.
+    threading.Thread(target=reminder_loop, args=(DB_PATH,), daemon=True).start()
     demo.launch(server_port=7861, inbrowser=True)

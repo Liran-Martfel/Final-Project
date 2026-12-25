@@ -1,63 +1,121 @@
-"""SQLite setup and query helpers for the restaurant chatbot."""
+"""SQLite setup and query helpers for the restaurant chatbot.
+
+The database is the restaurant's own booking system: its menu, details,
+opening hours and reservations all live in one SQLite file.
+"""
 
 import sqlite3
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Tuple
 
+# Seating areas: key -> (Hebrew name shown to customers, number of seats).
 AREAS = {
     "inside": ("בפנים", 40),
     "outside": ("בחוץ", 20),
     "bar": ("בבר", 10),
 }
 
-DEMO_DATA_VERSION = 2
+# Raise this number after changing MENU_ROWS, DETAILS_ROW or HOURS_ROWS:
+# the next start replaces the restaurant data, and keeps the reservations.
+DEMO_DATA_VERSION = 3
 
 MENU_ROWS = [
-    ("חומוס הבית", "ראשונות", "חומוס חם עם טחינה, שמן זית ופיתה", 34, 1, 0, 1),
-    ("סלט ירוק", "ראשונות", "עלים טריים, מלפפון, שקדים ולימון", 42, 1, 0, 1),
-    ("כרובית צלויה", "ראשונות", "כרובית שלמה מהתנור עם טחינה", 46, 1, 0, 1),
-    ("סיגרים מרוקאיים", "ראשונות", "בצק פריך במילוי בשר בקר", 48, 0, 0, 1),
-    ("פסטה ערביאטה", "עיקריות", "רוטב עגבניות, שום וצ'ילי", 58, 1, 1, 1),
-    ("קארי ירקות", "עיקריות", "ירקות בחלב קוקוס עם אורז", 62, 1, 1, 1),
-    ("המבורגר", "עיקריות", "220 גרם בקר עם צ'יפס", 74, 0, 0, 1),
-    ("שניצל", "עיקריות", "חזה עוף פריך עם פירה בשמן זית", 68, 0, 0, 1),
-    ("דג בתנור", "עיקריות", "פילה דניס עם ירקות שורש", 96, 0, 0, 1),
-    ("שיפודי פרגית", "עיקריות", "פרגיות על הגריל עם חריסה", 82, 0, 1, 1),
-    ("עוגת שוקולד", "קינוחים", "עוגה חמה עם סורבה, ללא חלב", 42, 1, 0, 1),
-    ("סורבה פירות", "קינוחים", "שלושה כדורים בטעמים מתחלפים", 32, 1, 0, 1),
-    ("לימונדה", "שתייה", "לימונדה ביתית עם נענע", 16, 1, 0, 1),
-    ("יין הבית", "שתייה", "כוס יין אדום או לבן", 38, 1, 0, 1),
+    # ראשונות
+    ("פטריות מוקפצות", "ראשונות", "פורטובלו ושמפניון במחבת עם שום, עשבי תיבול ויין לבן", 48, 1, 0, 1),
+    ("קרפצ'יו סינטה", "ראשונות", "120 גרם, שמן זית, בלסמי מצומצם ופלפל גרוס", 58, 0, 0, 1),
+    ("טרטר בקר", "ראשונות", "140 גרם, צלפים, שאלוט, חרדל וטוסטים", 64, 0, 1, 1),
+    ("אסאדו מפורק על בריוש", "ראשונות", "150 גרם, איולי שום קונפי ובצל מקורמל", 62, 0, 0, 1),
+    ("כרובית צלויה", "ראשונות", "כרובית שלמה מהתנור עם טחינה וסומאק", 48, 1, 0, 1),
+    ("חציל בלאדי שרוף", "ראשונות", "טחינה, סילאן, עגבניות מגורדות וצנוברים", 46, 1, 0, 1),
+    ("סיגרים מרוקאיים", "ראשונות", "3 יחידות (180 גרם), בשר בקר מתובל וטחינה", 52, 0, 1, 1),
+    ("מאפה בשר מהטאבון", "ראשונות", "בצק פריך במילוי בשר טחון, בצל ובהרט", 54, 0, 0, 1),
+    ("כבד עוף צרוב", "ראשונות", "160 גרם, ריבת בצל וצנימים", 50, 0, 0, 1),
+
+    # בשרים - קטגוריה רגילה (מינימום 250 גרם לפני צלייה, ללא עצם)
+    ("אסאדו במעשנה", "בשרים", "350 גרם ללא עצם לפני צלייה, בישול איטי 12 שעות", 136, 0, 0, 1),
+    ("קבב הבית", "בשרים", "280 גרם לפני צלייה, בקר וטלה, בצל, פטרוזיליה וטחינה", 94, 0, 1, 1),
+    ("המבורגר פרימיום", "בשרים", "250 גרם לפני צלייה, בלנד בקר וצ'יפס שום", 86, 0, 0, 1),
+    ("שיפודי פרגית", "בשרים", "300 גרם ללא עצם לפני צלייה, כורכום, כמון וחריסה", 89, 0, 1, 1),
+    ("שניצל וינאי עגל", "בשרים", "260 גרם ללא עצם לפני צלייה, ציפוי פריך, לימון וסלט תפו\"א", 104, 0, 0, 1),
+
+    # בשרים פרימיום
+    ("פילה בקר", "בשרים פרימיום", "250 גרם ללא עצם לפני צלייה, חמאת שום או דמי גלאס", 189, 0, 0, 1),
+    ("אנטריקוט מיושן", "בשרים פרימיום", "300 גרם ללא עצם לפני צלייה, יישון 28 יום ורוטב יין אדום", 174, 0, 0, 1),
+    ("סינטה", "בשרים פרימיום", "300 גרם ללא עצם לפני צלייה, שום צלוי ורוזמרין", 158, 0, 0, 1),
+    ("וואגיו A5", "בשרים פרימיום", "180 גרם ללא עצם, צריבה מהירה במלח ים", 340, 0, 0, 1),
+    ("וואגיו A3", "בשרים פרימיום", "240 גרם ללא עצם, איזון שיוש וטעם בשרי עמוק", 245, 0, 0, 1),
+
+    # קינוחים
+    ("טרמיסו", "קינוחים", "בישקוטים באספרסו, קרם מסקרפונה ואבקת קקאו", 48, 1, 0, 1),
+    ("קרם ברולה", "קינוחים", "קרם וניל אפוי עם שכבת סוכר מקורמלת", 44, 1, 0, 1),
+    ("סאנדיי", "קינוחים", "גלידת וניל, סירופ שוקולד חם, אגוזים וקצפת", 46, 1, 0, 1),
+    ("גלידה", "קינוחים", "3 כדורים בטעמים מתחלפים", 36, 1, 0, 1),
+    ("סורבה", "קינוחים", "3 כדורים פירותיים מרעננים", 36, 1, 0, 1),
+    ("קרמינו שוקולד מריר", "קינוחים", "קרם שוקולד מריר 70%, מלח ים ושמן זית", 48, 1, 0, 1),
+    ("סופלה שוקולד", "קינוחים", "עוגה חמה עם מרכז נוזלי וכדור גלידה בצד", 49, 1, 0, 1),
+
+    # שתייה (ללא אלכוהול / חם)
+    ("לימונדה נענע", "שתייה", "סחיטה טרייה, נענע וקרח גרוס", 22, 1, 0, 1),
+    ("סודה / מים מינרליים", "שתייה", "בקבוק זכוכית 750 מ\"ל", 24, 1, 0, 1),
+    ("קולה / קולה זירו", "שתייה", "בקבוק זכוכית 330 מ\"ל", 18, 1, 0, 1),
+    ("אספרסו כפול / הפוך", "שתייה", "קפה קלייה כהה, חלב רגיל או סויה", 18, 1, 0, 1),
+
+    # אלכוהול
+    ("קברנה סוביניון הבית", "אלכוהול", "כוס יין אדום יבש (150 מ\"ל)", 46, 1, 0, 1),
+    ("מלבק רזרב", "אלכוהול", "כוס יין אדום מלא גוף לבשרים (150 מ\"ל)", 58, 1, 0, 1),
+    ("בירה מהחבית", "אלכוהול", "חצי ליטר לאגר או IPA", 36, 1, 0, 1),
+    ("וויסקי סינגל מאלט", "אלכוהול", "מנה 50 מ\"ל, נקי או עם קרח", 68, 1, 0, 1),
+    ("ג'ין טוניק", "אלכוהול", "ג'ין, טוניק, ליים ורוזמרין", 52, 1, 0, 1),
+    ("נגרוני", "אלכוהול", "ג'ין, קמפרי וורמוט אדום", 54, 1, 0, 1),
+
+    # ילדים
+    ("סטייק ילדים", "ילדים", "עד 100 גרם בקר צרוב על הגריל עם צ'יפס", 64, 0, 0, 1),
+    ("המבורגר ילדים", "ילדים", "150 גרם בקר בלחמנייה עם צ'יפס", 56, 0, 0, 1),
+    ("שניצלונים", "ילדים", "180 גרם חזה עוף פריך עם פירה", 52, 0, 0, 1),
+    ("קבב ילדים", "ילדים", "160 גרם בקר על שיפוד עם אורז או צ'יפס", 54, 0, 0, 1),
+    ("פרגיות ילדים", "ילדים", "150 גרם פרגית על הגריל עם תוספת לבחירה", 58, 0, 0, 1),
+    ("נקניקיות ילדים", "ילדים", "2 יחידות (140 גרם) בגריל עם צ'יפס", 48, 0, 0, 1),
 ]
 
+# Drink categories: left out of food questions such as "what is vegetarian?".
+DRINK_CATEGORIES = ("שתייה", "אלכוהול")
+
 DETAILS_ROW = (
-    "שולחן לדוגמה", "רחוב הדוגמה 12, תל אביב", "03-0000000",
-    "hello@example.com", "www.example.com", "כשרה, בשרית (נתון לדוגמה)",
+    "Eat meat", "רחוב מרטי 12, תל אביב", "03-535335",
+    "hello@eatmeat.co.il", "Eatmeat.co.il", "בשרית",
 )
 
 HOURS_ROWS = [
-    ("שני", "12:00", "22:00", ""),
-    ("שלישי", "12:00", "22:00", ""),
-    ("רביעי", "12:00", "22:00", ""),
-    ("חמישי", "12:00", "23:30", ""),
-    ("שישי", "11:00", "14:30", ""),
+    ("שני", "17:00", "22:00", ""),
+    ("שלישי", "17:00", "22:00", ""),
+    ("רביעי", "17:00", "22:00", ""),
+    ("חמישי", "17:00", "23:30", ""),
+    ("שישי", "18:00", "02:00", "עד אחרון הלקוחות"),
     ("שבת", "19:30", "23:30", "פתוח רק בערב"),
-    ("ראשון", "12:00", "22:00", ""),
+    ("ראשון", "17:00", "22:00", ""),
 ]
+# Hebrew day names, Monday first, so DAYS[date.weekday()] is the day's name.
 DAYS = [row[0] for row in HOURS_ROWS]
 
-# תזכורת: 3 שעות לפני ההזמנה.
-# הזמנה שנעשתה פחות מ-3 שעות מראש מקבלת תזכורת 15 דקות אחרי שנעשתה
+# Reminders are sent REMINDER_HOURS before the booking. A booking made later than
+# that gets its reminder LATE_BOOKING_DELAY_MINUTES after it was made.
 REMINDER_HOURS = 3
 LATE_BOOKING_DELAY_MINUTES = 15
 TIME_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
 def initialize_database(db_path: str = "my_restaurant.sqlite") -> None:
-    """Create the tables, upgrade an older file, and fill in demo data."""
+    """Create the tables, upgrade an older file, and fill in the restaurant data.
+
+    Safe to call on every start: existing reservations are never deleted.
+
+    Args:
+        db_path: Path to the SQLite file. It is created if it does not exist.
+    """
     with sqlite3.connect(db_path) as conn:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         if version < DEMO_DATA_VERSION:
-            # מחליפים רק את נתוני ההדגמה. טבלת ההזמנות לא נמחקת
+            # Replace only the restaurant data. The reservations table is kept.
             for table in ("menu_items", "restaurant_details", "opening_hours"):
                 conn.execute(f"DROP TABLE IF EXISTS {table}")
 
@@ -99,7 +157,7 @@ def initialize_database(db_path: str = "my_restaurant.sqlite") -> None:
             )
             """
         )
-        # הטבלה של המטלה, עם שתי עמודות נוספות: אזור ישיבה ובקשות מיוחדות
+        # The reservations table from the assignment, plus a seating area and special requests.
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS reservations (
@@ -116,7 +174,7 @@ def initialize_database(db_path: str = "my_restaurant.sqlite") -> None:
             )
             """
         )
-        # קובץ מגרסה קודמת: מוסיפים את העמודות החסרות בלי לאבד הזמנות
+        # A file from an older version: add the missing columns without losing reservations.
         columns = {row[1] for row in conn.execute("PRAGMA table_info(reservations)")}
         if "area" not in columns:
             conn.execute(
@@ -127,18 +185,28 @@ def initialize_database(db_path: str = "my_restaurant.sqlite") -> None:
 
         if "reminder_sent" not in columns:
             conn.execute("ALTER TABLE reservations ADD COLUMN reminder_sent INTEGER NOT NULL DEFAULT 0")
+        if "email" not in columns:
+            # The customer's email, for confirmations sent by n8n.
+            conn.execute("ALTER TABLE reservations ADD COLUMN email TEXT")
         if "restaurant" not in columns:
-            # שם המסעדה האמיתית שבה ההזמנה
+            # The restaurant name, sent to n8n for the customer messages.
             conn.execute("ALTER TABLE reservations ADD COLUMN restaurant TEXT")
         if "remind_at" not in columns:
-            # מתי לשלוח את התזכורת, בשעון המקומי
+            # When to send the reminder, in local time.
             conn.execute("ALTER TABLE reservations ADD COLUMN remind_at TEXT")
+        if "telegram_chat_id" not in columns:
+            # The customer's Telegram chat, so n8n can message them. Set only for Telegram bookings.
+            conn.execute("ALTER TABLE reservations ADD COLUMN telegram_chat_id TEXT")
         _seed_if_empty(conn)
         conn.execute(f"PRAGMA user_version = {DEMO_DATA_VERSION}")
 
 
 def _seed_if_empty(conn: sqlite3.Connection) -> None:
-    """Insert the demo data, only into tables that are still empty."""
+    """Insert the restaurant data, only into tables that are still empty.
+
+    Args:
+        conn: An open connection to the database.
+    """
     if conn.execute("SELECT COUNT(*) FROM menu_items").fetchone()[0] == 0:
         conn.executemany(
             "INSERT INTO menu_items (item_name, category, description, price,"
@@ -159,13 +227,25 @@ def _seed_if_empty(conn: sqlite3.Connection) -> None:
         )
 
 
-# ---------- תפריט ופרטי המסעדה ----------
+# ---------- Menu and restaurant details ----------
 
 def get_menu_items(
     db_path: str, vegetarian: bool = False, spicy: bool = None,
-    max_price: float = None, category: str = None
+    max_price: float = None, category: str = None, food_only: bool = False
 ) -> List[Dict[str, Any]]:
-    """Return the available dishes, optionally filtered."""
+    """Return the available dishes, optionally filtered.
+
+    Args:
+        db_path: Path to the SQLite file.
+        vegetarian: Only vegetarian dishes.
+        spicy: True for spicy dishes only, False for non-spicy only, None for both.
+        max_price: Highest price in ILS.
+        category: A menu category, e.g. "קינוחים".
+        food_only: Leave out the drink categories.
+
+    Returns:
+        One dict per dish, in menu order.
+    """
     sql = "SELECT * FROM menu_items WHERE is_available = 1"
     params: List[Any] = []
     if vegetarian:
@@ -179,15 +259,41 @@ def get_menu_items(
     if category:
         sql += " AND category = ?"
         params.append(category)
+    if food_only:
+        sql += f" AND category NOT IN ({', '.join('?' * len(DRINK_CATEGORIES))})"
+        params.extend(DRINK_CATEGORIES)
     with sqlite3.connect(db_path) as conn:
         conn.row_factory = sqlite3.Row
         return [dict(row) for row in conn.execute(sql + " ORDER BY id", params)]
 
 
+def get_menu_categories(db_path: str) -> List[str]:
+    """Return the menu categories, in menu order.
+
+    Args:
+        db_path: Path to the SQLite file.
+
+    Returns:
+        Category names, e.g. ["ראשונות", "בשרים", "קינוחים"].
+    """
+    with sqlite3.connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT category FROM menu_items GROUP BY category ORDER BY MIN(id)"
+        ).fetchall()
+    return [row[0] for row in rows]
+
+
 def get_restaurant_details_and_hours(
     db_path: str
 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
-    """Return the restaurant details row and all opening-hours rows."""
+    """Return the restaurant details and its opening hours.
+
+    Args:
+        db_path: Path to the SQLite file.
+
+    Returns:
+        A (details, hours) pair: the details row as a dict, and one dict per day.
+    """
     with sqlite3.connect(db_path) as conn:
         conn.row_factory = sqlite3.Row
         details = conn.execute("SELECT * FROM restaurant_details WHERE id = 1").fetchone()
@@ -195,21 +301,41 @@ def get_restaurant_details_and_hours(
         return (dict(details) if details else {}), [dict(row) for row in hours]
 
 
-# ---------- הזמנות ----------
+# ---------- Reservations ----------
 
 def book_reservation(
     db_path: str, customer_name: str, date: str,
     time: str, party_size: int, contact: str = None,
-    area: str = "inside", notes: str = None, restaurant: str = None
+    area: str = "inside", notes: str = None, restaurant: str = None, email: str = None,
+    telegram_chat_id: str = None
 ) -> int:
-    """Insert a new reservation and return its ID."""
+    """Insert a new reservation and schedule its reminder.
+
+    Args:
+        db_path: Path to the SQLite file.
+        customer_name: Name for the booking.
+        date: The day, as YYYY-MM-DD.
+        time: The time, as HH:MM.
+        party_size: Number of guests.
+        contact: The customer's phone number, used to find the booking later.
+        area: A key of AREAS.
+        notes: Special requests.
+        restaurant: The restaurant name, sent to n8n.
+        email: Where n8n sends the confirmation.
+        telegram_chat_id: The customer's Telegram chat, for messages from n8n.
+
+    Returns:
+        The new reservation ID.
+    """
     remind_at = reminder_time(date, time)
     with sqlite3.connect(db_path) as conn:
         cursor = conn.execute(
             "INSERT INTO reservations"
-            " (customer_name, date, time, party_size, contact, area, notes, remind_at, restaurant)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (customer_name, date, time, party_size, contact, area, notes, remind_at, restaurant)
+            " (customer_name, date, time, party_size, contact, area, notes, remind_at,"
+            " restaurant, email, telegram_chat_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (customer_name, date, time, party_size, contact, area, notes, remind_at,
+             restaurant, email, telegram_chat_id)
         )
         return cursor.lastrowid
 
@@ -219,7 +345,22 @@ def update_reservation(
     party_size: int = None, date: str = None, time: str = None,
     area: str = None, notes: str = None
 ) -> bool:
-    """Change only the given details. Return False if no confirmed booking was found."""
+    """Change only the given details of a confirmed booking.
+
+    A new date or time also reschedules the reminder.
+
+    Args:
+        db_path: Path to the SQLite file.
+        reservation_id: The booking to change.
+        party_size: New number of guests, or None to keep it.
+        date: New day, or None to keep it.
+        time: New time, or None to keep it.
+        area: New seating area, or None to keep it.
+        notes: New special requests, or None to keep them.
+
+    Returns:
+        False if no confirmed booking has this ID.
+    """
     with sqlite3.connect(db_path) as conn:
         # COALESCE(?, date) means: use the new value, or keep the old one if it is None.
         cursor = conn.execute(
@@ -235,7 +376,7 @@ def update_reservation(
         if cursor.rowcount == 0:
             return False
         if date or time:
-            # היום או השעה השתנו: מחשבים תזכורת חדשה, גם אם הקודמת כבר נשלחה
+            # The day or time changed: schedule a new reminder, even if the old one was sent.
             new_date, new_time = conn.execute(
                 "SELECT date, time FROM reservations WHERE id = ?", (reservation_id,)
             ).fetchone()
@@ -244,6 +385,15 @@ def update_reservation(
                 (reminder_time(new_date, new_time), reservation_id)
             )
         return True
+
+
+def set_telegram_chat(db_path: str, reservation_id: int, chat_id: str) -> None:
+    """Connect a booking to the customer's Telegram chat, for messages from n8n."""
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "UPDATE reservations SET telegram_chat_id = ? WHERE id = ?",
+            (chat_id, reservation_id)
+        )
 
 
 def cancel_reservation(db_path: str, reservation_id: int) -> None:
@@ -295,24 +445,46 @@ def get_reservations_by_phone(db_path: str, phone: str, from_date: str) -> list:
 
 
 def get_free_seats(
-    db_path: str, date: str, time: str, ignore_id: int = None, restaurant: str = None
+    db_path: str, date: str, time: str, ignore_id: int = None
 ) -> Dict[str, int]:
-    """Return the free seats per area in one restaurant, e.g. {'inside': 38, 'outside': 20, 'bar': 10}."""
+    """Return the free seats per area at one date and time.
+
+    Args:
+        db_path: Path to the SQLite file.
+        date: The day, as YYYY-MM-DD.
+        time: The time, as HH:MM.
+        ignore_id: A booking to leave out, so an update does not count its own seats.
+
+    Returns:
+        Free seats per area, e.g. {'inside': 38, 'outside': 20, 'bar': 10}.
+    """
     free = {area: capacity for area, (_, capacity) in AREAS.items()}
     with sqlite3.connect(db_path) as conn:
         rows = conn.execute(
             "SELECT area, SUM(party_size) FROM reservations"
             " WHERE status = 'confirmed' AND date = ? AND time = ? AND id != ?"
-            " AND IFNULL(restaurant, '') = ?"
             " GROUP BY area",
-            (date, time, ignore_id or 0, restaurant or "")
+            (date, time, ignore_id or 0)
         ).fetchall()
     for area, taken in rows:
         free[area] = max(0, free[area] - taken)
     return free
 
+
 def reminder_time(date: str, time: str, now: datetime = None) -> str:
-    """When to send the reminder: 3 hours before, or 15 minutes after booking if that is already past."""
+    """Return when to send the reminder for a booking.
+
+    Normally REMINDER_HOURS before the booking. If that time has already passed,
+    LATE_BOOKING_DELAY_MINUTES from now.
+
+    Args:
+        date: The booking day, as YYYY-MM-DD.
+        time: The booking time, as HH:MM.
+        now: The current time. Tests pass a fixed value.
+
+    Returns:
+        The reminder time, formatted with TIME_FORMAT.
+    """
     now = now or datetime.now()
     start = datetime.fromisoformat(f"{date} {time}")
     remind = start - timedelta(hours=REMINDER_HOURS)
@@ -321,12 +493,21 @@ def reminder_time(date: str, time: str, now: datetime = None) -> str:
     return remind.strftime(TIME_FORMAT)
 
 
-def get_reminders(db_path: str, now: datetime = None):
-    """Return confirmed bookings whose reminder time has come and that have not started yet."""
+def get_reminders(db_path: str, now: datetime = None) -> list:
+    """Return the bookings whose reminder is due.
+
+    Args:
+        db_path: Path to the SQLite file.
+        now: The current time. Tests pass a fixed value.
+
+    Returns:
+        Confirmed bookings whose reminder time has come, that were not reminded yet,
+        and that have not started.
+    """
     now = (now or datetime.now()).strftime(TIME_FORMAT)
     with sqlite3.connect(db_path) as conn:
         conn.row_factory = sqlite3.Row
-        # להזמנות ישנות אין remind_at, אז מחשבים להן 3 שעות לפני
+        # Older bookings have no remind_at, so use 3 hours before the booking.
         rows = conn.execute(
             "SELECT * FROM reservations"
             " WHERE status = 'confirmed' AND reminder_sent = 0"
@@ -337,7 +518,22 @@ def get_reminders(db_path: str, now: datetime = None):
         return [dict(r) for r in rows]
 
 
-def mark_reminder_sent(db_path : str, reservation_id : int):
-    """Remember that the reminder was sent, so it is not sent twice."""
+def mark_reminder_sent(db_path: str, reservation_id: int) -> bool:
+    """Mark a booking's reminder as sent, so it is not sent twice.
+
+    When Gradio and the Telegram bot run together, only the program that marks
+    the reminder first gets True, and only it sends the reminder.
+
+    Args:
+        db_path: Path to the SQLite file.
+        reservation_id: The booking.
+
+    Returns:
+        True if this call marked it, False if it was already marked.
+    """
     with sqlite3.connect(db_path) as conn:
-        conn.execute("UPDATE reservations SET reminder_sent = 1 WHERE id = ?", (reservation_id,))
+        cursor = conn.execute(
+            "UPDATE reservations SET reminder_sent = 1 WHERE id = ? AND reminder_sent = 0",
+            (reservation_id,)
+        )
+        return cursor.rowcount == 1

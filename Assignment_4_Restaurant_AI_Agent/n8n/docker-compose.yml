@@ -1,0 +1,25 @@
+# n8n on this computer, in Docker.
+# Start:  docker compose up -d      Stop:  docker compose down
+# Address: http://localhost:5678
+#
+# The version is pinned here, so every installation (local and cloud) runs the same one.
+# To upgrade: change the number, then run  docker compose pull  and  docker compose up -d
+
+services:
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:${N8N_VERSION:-3.7.6}
+    container_name: n8n
+    restart: unless-stopped
+    ports:
+      - "5678:5678"
+    environment:
+      - GENERIC_TIMEZONE=Asia/Jerusalem
+      - TZ=Asia/Jerusalem
+      - N8N_SECURE_COOKIE=false          # Local only, without HTTPS.
+      - N8N_DIAGNOSTICS_ENABLED=false
+      - CODE_ENABLE_STDOUT=true          # console.log from a Code node shows in docker logs.
+    volumes:
+      - n8n_data:/home/node/.n8n         # Workflows, the owner account and credentials are kept here.
+
+volumes:
+  n8n_data:

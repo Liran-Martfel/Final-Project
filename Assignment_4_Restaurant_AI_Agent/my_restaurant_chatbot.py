@@ -1,17 +1,23 @@
-"""הצ'אטבוט: עונה על שאלות, ומזמין, מעדכן, מציג ומבטל הזמנות.
+"""The restaurant chatbot: answers questions, and books, updates, shows and cancels tables.
 
-המסלול של כל הודעה:
-answer -> classify_question -> פונקציית _handle_... -> אישור של המשתמש -> _execute
+The chatbot is the restaurant's own booking channel. The restaurant's name, menu,
+opening hours and seats all come from its SQLite database (my_restaurant_db.py).
+Gemini is used only to understand free text: to classify each message and to
+pull booking details out of it.
+
+The path of every message:
+    answer -> classify_question -> _handle_... -> the user confirms -> _execute
 """
 
 import json
 import os
 import re
+import threading
+import time
 import urllib.request
 from datetime import date, datetime, timedelta
 from pathlib import Path
-import threading
-import time
+
 from dotenv import load_dotenv
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
@@ -23,64 +29,99 @@ from my_restaurant_db import (
     book_reservation,
     cancel_reservation,
     get_free_seats,
+    get_menu_categories,
     get_menu_items,
+    get_reminders,
     get_reservations,
     get_reservations_by_phone,
     get_restaurant_details_and_hours,
     initialize_database,
-    update_reservation,
-    get_reminders,
     mark_reminder_sent,
+    set_telegram_chat,
+    update_reservation,
 )
 
-# מופיע לפני תשובה שנלקחה מנתוני הדוגמה במסד, ולא מחיפוש באינטרנט
-DB_FALLBACK_NOTE = "המידע נלקח ממאגר המידע ולא מהאינטרנט, הזמנה בפועל לא בוצעה"
-# לחיפוש באינטרנט: מודל שבחשבון החינמי אפשר להפעיל בו Google Search
-SEARCH_MODEL = "gemini-2.5-flash"
-MAX_PARTY_SIZE = 12  # קבוצה גדולה יותר מופנית לטלפון של המסעדה
+# How many times the Gemini library retries a failed call. Its default is 6,
+# which can make a single reply take minutes when the quota is used up.
+CHAT_RETRIES = 2
+# The booking details sent to n8n with every event.
+BOOKING_KEYS = ("id", "restaurant", "customer_name", "date", "time", "party_size",
+                "contact", "email", "area", "notes", "telegram_chat_id")
+EMAIL_PATTERN = re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+")
+# The header that carries the secret to n8n. Must match the Header Auth credential in n8n.
+WEBHOOK_SECRET_HEADER = "X-Webhook-Secret"
+MAX_PARTY_SIZE = 12  # Larger groups are sent to the restaurant's phone.
+# The last booking must start at least this long before closing time.
+LAST_BOOKING_MINUTES = 60
 ACTIONS = {"reservation", "update", "cancellation", "my_bookings"}
-CATEGORIES = ACTIONS | {"menu", "hours", "general"}
+CATEGORIES = ACTIONS | {"menu", "hours", "general", "goodbye"}
 
+# Short replies that are understood without calling Gemini.
 YES = {"כן", "מאשר", "מאשרת", "אישור", "לאשר", "אשר", "כן בבקשה", "בטח",
        "סבבה", "אוקיי", "אוקי", "yes", "ok"}
 NO = {"לא", "לא תודה", "no"}
-# תשובות לשאלה "יש בקשה מיוחדת?" שאומרות שאין
+# Answers to "any special request?" that mean "no".
 NO_NOTES = {"אין", "ללא", "לא", "לא תודה", "אין צורך", "אין בקשה", "בלי", "no", "none"}
 STOP = {"עזוב", "עזבי", "לא משנה", "עצור", "stop"}
+# A message made only of these words is a goodbye.
+GOODBYE_WORDS = {"זהו", "לבינתיים", "לבנתיים", "תודה", "רבה", "ביי", "להתראות", "נתראה",
+                 "יום", "לילה", "טוב", "שבת", "שלום", "סבבה", "אחי", "bye", "thanks"}
+GOODBYE = "בסדר גמור, נתראה בפעם הבאה שתרצה לצאת למסעדה (:"
 
 
-def normalize_phone(value):
-    """'+972 50-123 4567' -> '0501234567'. Return None if it is not a phone number."""
+def normalize_phone(value) -> str | None:
+    """Normalize an Israeli phone number.
+
+    Args:
+        value: A phone number in any common format, e.g. "+972 50-123 4567".
+
+    Returns:
+        Digits only, e.g. "0501234567", or None if it is not a phone number.
+    """
     digits = re.sub(r"\D", "", str(value))
     if digits.startswith("972"):
         digits = "0" + digits[3:].lstrip("0")
     return digits if 9 <= len(digits) <= 15 else None
 
 
-def show_date(value: str):
-    """'2027-01-10' -> 'יום ראשון 10.01.2027'."""
+def show_date(value: str) -> str:
+    """Format a date for the customer, e.g. "2027-01-10" -> "יום ראשון 10.01.2027"."""
     day = date.fromisoformat(value)
     return f"יום {DAYS[day.weekday()]} {day:%d.%m.%Y}"
 
 
 class RestaurantChatbot:
-    """Restaurant assistant backed by SQLite. Use one object per conversation."""
+    """The restaurant assistant. Use one object per conversation.
 
-    def __init__(self, db_path: str, model_name: str = "gemini-3.5-flash-lite"):
+    Attributes:
+        db_path: Path to the restaurant's SQLite file.
+        restaurant_name: The restaurant's name, from the database.
+        telegram_chat_id: The Telegram chat of this conversation, or None outside Telegram.
+        phone: The user's phone number, once they gave it in this conversation.
+        llm: The Gemini chat model, or None when no API key is set.
+    """
+
+    def __init__(self, db_path: str, model_name: str = "gemini-3.5-flash-lite",
+                 telegram_chat_id: str = None):
+        """Create a chatbot for one conversation.
+
+        Args:
+            db_path: Path to the restaurant's SQLite file.
+            model_name: The Gemini model that understands the messages.
+            telegram_chat_id: The Telegram chat, so n8n can send messages there.
+        """
         self.db_path = db_path
-        self.phone = None    # הטלפון של המשתמש, אחרי שמסר אותו בשיחה
-        self.restaurant = None          # המסעדה שהמשתמש שואל על התפריט שלה
-        self.pending_menu_question = None  # שאלה שמחכה לשם של מסעדה
-        self.pending_category = None       # menu או hours
-        self.hours_cache = {}              # (מסעדה, יום בשבוע) -> שעות הפתיחה מהאינטרנט
+        self.telegram_chat_id = telegram_chat_id
+        details, _ = get_restaurant_details_and_hours(db_path)
+        self.restaurant_name = details.get("name") or "המסעדה"
+        self.phone = None
         self._reset()
 
         self.llm = None
-        self.search_llm = None
         api_key = os.getenv("GOOGLE_API_KEY") or os.getenv("GEMINI_API_KEY")
         if api_key:
-            self.llm = ChatGoogleGenerativeAI(model=model_name, api_key=api_key)
-            self.search_llm = ChatGoogleGenerativeAI(model=SEARCH_MODEL, api_key=api_key)
+            self.llm = ChatGoogleGenerativeAI(model=model_name, api_key=api_key,
+                                              max_retries=CHAT_RETRIES)
 
         self.classifier_prompt = ChatPromptTemplate.from_messages([
             ("system",
@@ -91,7 +132,9 @@ class RestaurantChatbot:
              "  cancellation  — user wants to cancel an existing booking\n"
              "  my_bookings   — user wants to see their existing bookings\n"
              "  menu          — questions about food, drinks, or prices\n"
-             "  hours         — questions about opening hours, location, contact or kashrut\n"
+             "  hours         — questions about the restaurant itself: its name, opening hours,\n"
+             "                  address, phone, website or kashrut\n"
+             "  goodbye       — the user is done for now: thanks, bye, that's all\n"
              "  general       — anything else\n"
              "If the message only answers the assistant's last question, "
              "return the category of the request in progress.\n"
@@ -100,13 +143,17 @@ class RestaurantChatbot:
         ])
         self.answer_prompt = ChatPromptTemplate.from_messages([
             ("system",
-             "You are a helpful restaurant assistant. Use only the provided context. "
+             "You are the assistant of the restaurant {restaurant}. "
+             "Use only the provided context. "
              "If the context does not contain the answer, say you are not sure. "
-             "Prices are in ILS. Reply briefly, in the same language as the question. "
+             "Write prices as the number followed by ₪, e.g. 48 ₪. "
+             "Reply briefly, in the same language as the question. "
+             "Write plain text only: no Markdown, no asterisks, no headings. "
+             "When you list dishes, put each dish on its own line, starting with '- '. "
              "A dish that is not vegetarian does not necessarily contain meat: "
              "go by its description. "
-             "Never promise that a dish is safe for an allergy: tell the user to check "
-             "with the restaurant."),
+             "Mention allergies only if the user asks about them. Then never promise "
+             "that a dish is safe: tell them to ask the staff."),
             ("human", "Question: {question}\n\nContext:\n{context}"),
         ])
         self.extract_prompt = ChatPromptTemplate.from_messages([
@@ -120,22 +167,30 @@ class RestaurantChatbot:
 
     def _reset(self):
         """Forget the request in progress."""
-        self.action = None        # מה המשתמש מבקש עכשיו, אם יש בקשה פתוחה
-        self.data = {}            # הפרטים שנאספו עד עכשיו
-        self.asked = ""           # השאלה האחרונה ששאלנו
-        self.confirming = False   # האם מחכים ל"כן"
-        self.notes_asked = False  # האם כבר שאלנו על בקשה מיוחדת
-        self.hours_unverified = False  # לא מצאנו באינטרנט את שעות הפתיחה ליום ההזמנה
+        self.action = None        # The request in progress, e.g. "reservation".
+        self.data = {}            # The details collected so far.
+        self.asked = ""           # The last question the chatbot asked.
+        self.confirming = False   # Waiting for "yes" or "no".
+        self.notes_asked = False  # Already asked about a special request.
+        self.email_asked = False  # Already asked for an email for the confirmation.
 
-    # ---------- ניתוב ----------
+    # ---------- Routing ----------
 
-    def classify_question(self, question: str):
-        """Use the LLM to classify the user's intent."""
+    def classify_question(self, question: str) -> str:
+        """Classify the user's intent with Gemini.
+
+        Args:
+            question: The user's message.
+
+        Returns:
+            One of CATEGORIES. Without an API key, simple keywords decide
+            between "menu", "hours" and "general".
+        """
         if not self.llm:
-            # בלי מפתח: מילות מפתח פשוטות, רק לשאלות על תפריט ושעות
             if any(word in question for word in ("תפריט", "מנה", "מנות", "מחיר", "menu")):
                 return "menu"
-            if any(word in question for word in ("שעות", "פתוח", "כתובת", "כשר", "hours")):
+            if any(word in question for word in ("שעות", "פתוח", "כתובת", "כשר", "שם", "טלפון",
+                                                 "hours")):
                 return "hours"
             return "general"
 
@@ -148,16 +203,18 @@ class RestaurantChatbot:
         result = chain.invoke({"question": question}).strip().lower()
         return result if result in CATEGORIES else "general"
 
-    def answer(self, question: str):
-        """Route the message, and return the reply."""
+    def answer(self, question: str) -> str:
+        """Route one message and return the reply.
+
+        Args:
+            question: The user's message.
+
+        Returns:
+            The chatbot's reply, in Hebrew.
+        """
         word = question.strip(" .!?,\n").lower()
-        if self.pending_menu_question and not self.action:
-            # ההודעה היא התשובה לשאלה "על איזו מסעדה?"
-            self.restaurant = question.strip()
-            pending, self.pending_menu_question = self.pending_menu_question, None
-            return self._answer_from_web(pending, self.pending_category)
-        if self.action == "reservation" and self.notes_asked and not self.confirming \
-                and word in NO_NOTES:
+        if self.action == "reservation" and (self.notes_asked or self.email_asked) \
+                and not self.confirming and word in NO_NOTES:
             return self._handle_reservation()
         if self.action:
             if word in STOP or (self.confirming and word in NO):
@@ -166,7 +223,11 @@ class RestaurantChatbot:
             if self.confirming and word in YES:
                 return self._execute()
 
-        category = self.classify_question(question)
+        category = "goodbye" if self._is_goodbye(question) else self.classify_question(question)
+        if category == "goodbye":
+            pending = self.action
+            self._reset()
+            return f"{GOODBYE}\n(הבקשה שהתחלנו לא בוצעה)" if pending else GOODBYE
 
         if self.action == "reservation" and category == "cancellation":
             self._reset()
@@ -175,18 +236,26 @@ class RestaurantChatbot:
                 "כדי לבטל הזמנה קיימת, כתוב: תבטל את ההזמנה שלי"
             )
         if self.action and category == "general":
-            category = self.action   # תשובה לשאלה ששאלנו
+            category = self.action    # An answer to the chatbot's last question.
         if self.action == "reservation" and category == "update":
-            category = "reservation"  # תיקון של הזמנה שעוד לא נשמרה
+            category = "reservation"  # A correction to a booking that is not saved yet.
 
         if category in ("menu", "hours"):
-            reply = self._answer_from_web(question, category)
+            reply = self._answer_from_database(question, category)
             return f"{reply}\n\nנחזור לבקשה שלך: {self.asked}" if self.action else reply
+
+        phone = self.data.get("phone") or self.phone
+        if category == "my_bookings" and self.action not in (None, "my_bookings") and phone:
+            # A side question in the middle of a request: answer it, and keep the request.
+            bookings = get_reservations_by_phone(self.db_path, phone, date.today().isoformat())
+            lines = "\n".join(self._describe(b) for b in bookings) or "אין לך הזמנות פעילות."
+            return f"ההזמנות שלך:\n{lines}\n\nנחזור לבקשה שלך: {self.asked}"
 
         if category == "general":
             if not self.llm:
                 return "המפתח של Gemini לא נטען, ולכן אני לא יכול להזמין, לעדכן או לבטל."
             return (
+                f"אני הבוט של {self.restaurant_name}. "
                 "אני יכול להזמין שולחן, לעדכן או לבטל הזמנה, להציג את ההזמנות שלך, "
                 "ולענות על שאלות על התפריט ושעות הפתיחה."
             )
@@ -209,21 +278,48 @@ class RestaurantChatbot:
         else:
             return self._handle_my_bookings()
 
-    def _ask(self, text: str, confirming: bool = False):
-        """Send a question, and remember it until the user answers."""
+    @staticmethod
+    def _is_goodbye(question: str) -> bool:
+        """Return True when every word of the message is a goodbye word.
+
+        For example "זהו לבינתיים, תודה" is a goodbye, but
+        "תודה, אני רוצה להזמין שולחן" is not.
+        """
+        words = re.findall(r"\w+", question.lower())
+        return bool(words) and all(word in GOODBYE_WORDS for word in words)
+
+    def _ask(self, text: str, confirming: bool = False) -> str:
+        """Ask the user a question, and remember it until they answer.
+
+        Args:
+            text: The question.
+            confirming: True when the question waits for "yes" or "no".
+
+        Returns:
+            The question, as the reply to send.
+        """
         self.asked = text
         self.confirming = confirming
         return text
 
-    # ---------- שאלות על התפריט והמסעדה ----------
+    # ---------- Questions about the menu and the restaurant ----------
 
-    def _answer_from_database(self, question: str, category: str):
-        """Fetch the relevant rows, and let the LLM phrase the answer."""
+    def _answer_from_database(self, question: str, category: str) -> str:
+        """Answer a question about the menu or the restaurant from the database.
+
+        Args:
+            question: The user's message.
+            category: "menu" or "hours".
+
+        Returns:
+            Gemini's answer based on the matching rows, or the rows themselves
+            when there is no API key.
+        """
         if category == "menu":
             rows = get_menu_items(self.db_path, **self._menu_filters(question))
             context = "\n".join(
                 f"- {row['item_name']} ({row['category']}): {row['description']} | "
-                f"{row['price']:.0f} ILS | "
+                f"{row['price']:.0f} ₪ | "
                 f"{'vegetarian' if row['is_vegetarian'] else 'not vegetarian'}, "
                 f"{'spicy' if row['is_spicy'] else 'not spicy'}"
                 for row in rows
@@ -238,109 +334,66 @@ class RestaurantChatbot:
         if not self.llm:
             return context
         chain = self.answer_prompt | self.llm | StrOutputParser()
-        return chain.invoke({"question": question, "context": context})
+        reply = chain.invoke({"question": question, "context": context,
+                              "restaurant": self.restaurant_name})
+        return self._plain_text(reply)
 
-    def _answer_from_web(self, question: str, category: str):
-        """Search the internet for the restaurant's menu or hours, and answer from it."""
-        if not self.llm:
-            return self._answer_from_backup(question, category)
+    @staticmethod
+    def _plain_text(text: str) -> str:
+        """Remove Markdown marks the model may add anyway: chats show them as raw symbols."""
+        text = re.sub(r"\*\*|__", "", text)
+        return re.sub(r"(?m)^#+\s*", "", text)
 
-        found = self._extract(
-            question,
-            "restaurant (the name of the restaurant the user asks about, "
-            "with the city or branch if given)",
-        )
-        if found.get("restaurant"):
-            self.restaurant = str(found["restaurant"])
-        if not self.restaurant:
-            if self.action:
-                # באמצע הזמנה לא עוצרים כדי לשאול על מסעדה
-                return self._answer_from_backup(question, category)
-            self.pending_menu_question = question
-            self.pending_category = category
-            return "על איזו מסעדה? אפשר לכתוב שם ועיר, למשל: ג'פניקה מודיעין"
+    def _menu_filters(self, question: str) -> dict:
+        """Turn a menu question into filters for get_menu_items.
 
-        if category == "menu":
-            task = (
-                f"Find the current menu of the restaurant: {self.restaurant}.\n"
-                "Answer only from what you find online: dishes, descriptions and prices in ILS. "
-                "Never invent dishes or prices. If you cannot find the menu, say so. "
-                "Prices may have changed, so say where they come from."
-            )
-        else:
-            task = (
-                f"Find the current opening hours, address, phone and kashrut of the "
-                f"restaurant: {self.restaurant}. Use the official site or Google Maps first.\n"
-                "Answer only from what you find online. Never guess hours. "
-                "If sources disagree or you cannot find them, say so and suggest calling."
-            )
-        try:
-            reply, sources = self._search_web(
-                f"{task}\nToday is {date.today():%A %Y-%m-%d}.\n"
-                f"User question: {question}\n"
-                "Reply briefly, in the same language as the question."
-            )
-        except Exception as error:
-            print(f"web search failed: {error}")
-            return (
-                f"לא הצלחתי לחפש באינטרנט מידע על {self.restaurant}. "
-                "אפשר לנסות שוב בעוד רגע."
-            )
-        if sources:
-            reply += "\n\nמקורות: " + ", ".join(sources[:3])
-        return reply
+        For example "מה יש צמחוני עד 50 שקל?" -> {"vegetarian": True, "max_price": 50.0}.
 
-    def _answer_from_backup(self, question: str, category: str):
-        """Answer from the demo data in the database, and say clearly that it is not from the internet."""
-        return f"{DB_FALLBACK_NOTE}\n\n{self._answer_from_database(question, category)}"
+        Args:
+            question: The user's message.
 
-    def _search_web(self, prompt: str):
-        """Ask Gemini with Google Search turned on. Return the answer and the source sites."""
-        model = self.search_llm or self.llm
-        response = model.bind_tools([{"google_search": {}}]).invoke(prompt)
-        metadata = response.response_metadata.get("grounding_metadata") or {}
-        sources = []
-        for chunk in metadata.get("grounding_chunks") or []:
-            title = (chunk.get("web") or {}).get("title")
-            if title and title not in sources:
-                sources.append(title)
-        content = response.content
-        if isinstance(content, list):
-            # התשובה יכולה להגיע בחלקים: מחברים רק את חלקי הטקסט
-            content = "".join(
-                part.get("text", "") if isinstance(part, dict) else str(part)
-                for part in content
-            )
-        return content, sources
-
-    def _menu_filters(self, question: str):
-        """'מה יש צמחוני עד 50 שקל?' -> {'vegetarian': True, 'max_price': 50.0}."""
+        Returns:
+            Keyword arguments for get_menu_items. Empty without an API key.
+        """
         if not self.llm:
             return {}
+        categories = get_menu_categories(self.db_path)
         found = self._extract(
             question,
             "vegetarian (true only if the user wants vegetarian food), "
             "spicy (true = wants spicy, false = wants not spicy), "
             "max_price (number), "
-            "category (one of: ראשונות, עיקריות, קינוחים, שתייה)",
+            f"category (one of: {', '.join(categories)})",
         )
         filters = {}
         if found.get("vegetarian") is True:
             filters["vegetarian"] = True
         if isinstance(found.get("spicy"), bool):
             filters["spicy"] = found["spicy"]
-        if found.get("category") in ("ראשונות", "עיקריות", "קינוחים", "שתייה"):
+        if found.get("category") in categories:
             filters["category"] = found["category"]
+        elif filters:
+            # "What is vegetarian / spicy / cheap?" asks about food, not drinks.
+            filters["food_only"] = True
         try:
             filters["max_price"] = float(found["max_price"])
         except (KeyError, TypeError, ValueError):
             pass
         return filters
 
-    # ---------- איסוף ובדיקה של פרטים ----------
+    # ---------- Collecting and checking details ----------
 
-    def _extract(self, question: str, fields: str, situation: str = ""):
-        """Ask the LLM for details as JSON. Return {} if it fails."""
+    def _extract(self, question: str, fields: str, situation: str = "") -> dict:
+        """Ask Gemini to pull details out of a message, as JSON.
+
+        Args:
+            question: The user's message.
+            fields: The keys to return, with a short description of each.
+            situation: Extra context, such as the request in progress.
+
+        Returns:
+            The details Gemini found, or {} if its answer was not valid JSON.
+        """
         chain = self.extract_prompt | self.llm | StrOutputParser()
         raw = chain.invoke({
             "question": question,
@@ -353,29 +406,32 @@ class RestaurantChatbot:
         except ValueError:
             return {}
 
-    def _collect(self, question: str):
-        """Add the details from this message to self.data. Return a problem, or None."""
+    def _collect(self, question: str) -> str | None:
+        """Add the details from this message to self.data, after checking them.
+
+        Args:
+            question: The user's message.
+
+        Returns:
+            A question to ask when a detail is not valid, or None.
+        """
         found = self._extract(
             question,
             "customer_name, phone, date (YYYY-MM-DD), time (HH:MM, 24-hour), "
             "party_size (integer, total number of guests), "
             "area (inside, outside or bar), "
             "notes (special requests: allergy, birthday, high chair and so on), "
-            "reservation_id (integer), "
-            "restaurant (the name of the restaurant, only if the user names one)",
+            "email (the customer's email address), "
+            "reservation_id (integer)",
             f"Request in progress: {self.action}. Known so far: "
             f"{json.dumps(self.data, ensure_ascii=False)}. "
             f"The assistant asked: {self.asked or 'nothing yet'}\n"
+            "A date without a year is the nearest such date from today on. "
             "For an update, date, time, party_size and area are the NEW values. "
             "reservation_id is only a number the user calls the booking number, "
             "or a bare number given when asked for it.",
         )
         new = {key: value for key, value in found.items() if value not in (None, "")}
-        if "restaurant" in new:
-            # זוכרים את המסעדה לשאלות על תפריט ושעות. היא לא חלק מההזמנה
-            self.restaurant = str(new.pop("restaurant"))
-            if self.action == "reservation":
-                self.data["restaurant"] = self.restaurant
         problem = None
 
         if "party_size" in new:
@@ -388,7 +444,8 @@ class RestaurantChatbot:
                 problem = "לכמה סועדים? אפשר לכתוב מספר."
         if "date" in new:
             try:
-                new["date"] = date.fromisoformat(str(new["date"])).isoformat()
+                new["date"] = self._next_year_if_needed(
+                    date.fromisoformat(str(new["date"])), question).isoformat()
                 if new["date"] < date.today().isoformat():
                     del new["date"]
                     problem = "התאריך הזה כבר עבר. לאיזה תאריך?"
@@ -401,11 +458,25 @@ class RestaurantChatbot:
             except ValueError:
                 del new["time"]
                 problem = "לא הבנתי את השעה. אפשר לכתוב אותה שוב?"
+        if not new.get("email"):
+            # An email address can be found without Gemini.
+            match = EMAIL_PATTERN.search(question)
+            if match:
+                new["email"] = match.group(0)
+        if "email" in new:
+            match = EMAIL_PATTERN.fullmatch(str(new["email"]).strip())
+            if match:
+                new["email"] = match.group(0).lower()
+            else:
+                del new["email"]
+                problem = "כתובת המייל לא נראית תקינה. אפשר לכתוב אותה שוב?"
         if "phone" in new:
             new["phone"] = normalize_phone(new["phone"])
             if not new["phone"]:
                 del new["phone"]
                 problem = "מספר הטלפון לא נראה תקין. אפשר לכתוב אותו שוב?"
+            else:
+                self.phone = new["phone"]  # Remembered for the rest of the conversation.
         if "area" in new and new["area"] not in AREAS:
             names = {name: area for area, (name, _) in AREAS.items()}
             new["area"] = names.get(new["area"])
@@ -418,45 +489,55 @@ class RestaurantChatbot:
         self.data.update(new)
         return problem
 
-    def _opening_hours(self, restaurant: str, day: str):
-        """The real opening hours of the restaurant on that day, from the internet.
+    @staticmethod
+    def _next_year_if_needed(day: date, question: str) -> date:
+        """Fix a past date when the user gave no year, e.g. "31.12" -> the coming 31.12.
 
-        Returns {"closed": bool, "ranges": [["12:00", "23:00"], ...]}, or None if not found.
+        The model sometimes fills in last year instead of the coming one. A date
+        whose year the user wrote, or that is older than last year, is left as it
+        is and refused later as a past date.
         """
-        weekday = date.fromisoformat(day).strftime("%A")
-        key = (restaurant, weekday)
-        if key in self.hours_cache:
-            return self.hours_cache[key]
-        hours = None
+        today = date.today()
+        if day >= today or str(day.year) in question or day.year < today.year - 1:
+            return day
+        for year in (today.year, today.year + 1):
+            try:
+                candidate = day.replace(year=year)
+            except ValueError:  # 29 February in a year without it.
+                continue
+            if candidate >= today:
+                return candidate
+        return day
+
+    def _opening_hours(self, day: str) -> dict | None:
+        """Return the restaurant's opening hours on a day, from the database.
+
+        Args:
+            day: The day, as YYYY-MM-DD.
+
+        Returns:
+            {"closed": bool, "ranges": [["17:00", "22:00"]]}, or None when the
+            database has no valid hours for that day.
+        """
+        name = DAYS[date.fromisoformat(day).weekday()]
+        _, hours = get_restaurant_details_and_hours(self.db_path)
+        row = next((row for row in hours if row["day_of_week"] == name), None)
+        if not row:
+            return None
         try:
-            raw, _ = self._search_web(
-                f"Find the opening hours of the restaurant {restaurant} on {weekday} {day}. "
-                "Use the official site or Google Maps first, and check for holiday hours.\n"
-                "Return ONLY a JSON object, no other text:\n"
-                '{"found": true or false, "closed": true or false, '
-                '"ranges": [["HH:MM", "HH:MM"]]}\n'
-                "Use 24-hour times. One pair per opening period that day. "
-                'If it closes after midnight, write the closing time as it is, e.g. "01:00". '
-                "If you cannot find reliable hours, return found false. Never guess."
-            )
-            found = json.loads(raw[raw.index("{"): raw.rindex("}") + 1])
-            if found.get("found"):
-                ranges = [
-                    [datetime.strptime(start, "%H:%M").strftime("%H:%M"),
-                     datetime.strptime(end, "%H:%M").strftime("%H:%M")]
-                    for start, end in found.get("ranges") or []
-                ]
-                if found.get("closed") or ranges:
-                    hours = {"closed": bool(found.get("closed")), "ranges": ranges}
-        except Exception as error:
-            print(f"opening hours search failed: {error}")
-        if hours is not None:
-            self.hours_cache[key] = hours   # שומרים רק תשובה שנמצאה, כדי לנסות שוב אחרת
-        return hours
+            start = datetime.strptime(row["open_time"], "%H:%M").strftime("%H:%M")
+            end = datetime.strptime(row["close_time"], "%H:%M").strftime("%H:%M")
+        except (TypeError, ValueError):
+            # Anything that is not a time, e.g. "סגור", means closed that day.
+            return {"closed": True, "ranges": []}
+        return {"closed": False, "ranges": [[start, end]]}
 
     @staticmethod
     def _is_open(ranges: list, time: str) -> bool:
-        """Is the time inside one of the opening periods? Handles closing after midnight."""
+        """Return True if the time is inside one of the opening periods.
+
+        A period that ends at or before its start, e.g. 18:00-02:00, closes after midnight.
+        """
         for start, end in ranges:
             if start < end and start <= time < end:
                 return True
@@ -464,34 +545,55 @@ class RestaurantChatbot:
                 return True
         return False
 
-    def _check_table(self, booking: dict, ignore_id: int = None):
-        """Check the real opening hours and free seats. Return a question to ask, or None if all is well."""
+    def _can_book_at(self, ranges: list, time: str) -> bool:
+        """Return True if a booking can start at this time.
+
+        The restaurant must be open at the start, and still open
+        LAST_BOOKING_MINUTES later.
+        """
+        later = (datetime.strptime(time, "%H:%M")
+                 + timedelta(minutes=LAST_BOOKING_MINUTES - 1)).strftime("%H:%M")
+        return self._is_open(ranges, time) and self._is_open(ranges, later)
+
+    def _check_table(self, booking: dict, ignore_id: int = None) -> str | None:
+        """Check the opening hours and the free seats for a booking.
+
+        Args:
+            booking: The booking details: date, time, party_size and maybe area.
+            ignore_id: The booking being updated, so its own seats are not counted.
+
+        Returns:
+            A question to ask the user, or None if the booking is possible.
+        """
         day, time, guests = booking["date"], booking["time"], booking["party_size"]
-        restaurant = booking.get("restaurant") or "המסעדה"
+        restaurant = self.restaurant_name
 
         if guests > MAX_PARTY_SIZE:
             self.data.pop("party_size", None)
             return (
-                f"לקבוצה של יותר מ-{MAX_PARTY_SIZE} סועדים צריך להתקשר ישירות ל{restaurant}. "
+                f"לקבוצה של יותר מ-{MAX_PARTY_SIZE} סועדים צריך להתקשר ישירות ל-{restaurant}. "
                 "להמשיך עם מספר קטן יותר?"
             )
 
         name = DAYS[date.fromisoformat(day).weekday()]
-        hours = self._opening_hours(restaurant, day) if booking.get("restaurant") else None
-        self.hours_unverified = hours is None
+        hours = self._opening_hours(day)
         if hours and hours["closed"]:
             self.data.pop("date", None)
             return f"ביום {name} {restaurant} סגורה. איזה יום אחר מתאים?"
-        if hours and not self._is_open(hours["ranges"], time):
+        if hours and not self._can_book_at(hours["ranges"], time):
             self.data.pop("time", None)
             periods = " ו-".join(f"{start}-{end}" for start, end in hours["ranges"])
-            return f"ביום {name} {restaurant} פתוחה בשעות {periods}. איזו שעה מתאימה?"
+            return (
+                f"ביום {name} {restaurant} פתוחה בשעות {periods}, "
+                f"וההזמנה האחרונה היא {LAST_BOOKING_MINUTES} דקות לפני הסגירה. "
+                "איזו שעה מתאימה?"
+            )
         wanted = datetime.fromisoformat(f"{day} {time}")
         if wanted < datetime.now():
             self.data.pop("time", None)
             return "השעה הזו כבר עברה. איזו שעה מתאימה?"
 
-        free = get_free_seats(self.db_path, day, time, ignore_id, booking.get("restaurant"))
+        free = get_free_seats(self.db_path, day, time, ignore_id)
         fitting = [area for area in AREAS if free[area] >= guests]
         area = booking.get("area")
         if area in fitting:
@@ -503,14 +605,14 @@ class RestaurantChatbot:
             self.data.pop("area", None)
             return f"{start}איפה תרצה לשבת? פנוי: {options}"
 
+        # No area has room: offer nearby times on the same day.
         others = []
         for minutes in (-30, 30, -60, 60, -90, 90, -120, 120):
             other = wanted + timedelta(minutes=minutes)
             other_time = other.strftime("%H:%M")
             if (other.date() == wanted.date() and other >= datetime.now()
-                    and (not hours or self._is_open(hours["ranges"], other_time))
-                    and max(get_free_seats(self.db_path, day, other_time, ignore_id,
-                                           booking.get("restaurant")).values())
+                    and (not hours or self._can_book_at(hours["ranges"], other_time))
+                    and max(get_free_seats(self.db_path, day, other_time, ignore_id).values())
                     >= guests):
                 others.append(other_time)
         self.data.pop("time", None)
@@ -523,10 +625,15 @@ class RestaurantChatbot:
         return f"ב{show_date(day)} אין מקום בשעות האלה. איזה תאריך ושעה אחרים מתאימים?"
 
     def _find_booking(self) -> dict | str:
-        """Find the user's booking by phone. Return the booking, or a question to ask."""
+        """Find the user's booking by phone number.
+
+        Returns:
+            The booking, or a question to ask: for the phone number, or which
+            booking when there are several.
+        """
         number = str(self.data.get("reservation_id", ""))
         if number:
-            # להזמנות מהגרסה הישנה אין טלפון, ולכן אפשר להגיע אליהן לפי מספר
+            # Bookings from the first version have no phone, so they are found by number.
             for booking in get_reservations(self.db_path):
                 if str(booking["id"]) == number and not booking["contact"]:
                     return booking
@@ -554,11 +661,11 @@ class RestaurantChatbot:
         lines = "\n".join(self._describe(booking) for booking in bookings)
         return f"{start}מה מספר ההזמנה?\n{lines}"
 
-    def _describe(self, booking: dict) -> str:
-        """One readable line about a booking."""
+    @staticmethod
+    def _describe(booking: dict) -> str:
+        """Describe a booking in one readable line."""
         parts = [
             booking["customer_name"],
-            *([booking["restaurant"]] if booking.get("restaurant") else []),
             f"{show_date(booking['date'])} בשעה {booking['time']}",
             f"{booking['party_size']} סועדים",
             AREAS[booking["area"]][0],
@@ -568,15 +675,11 @@ class RestaurantChatbot:
         start = f"הזמנה {booking['id']}: " if booking.get("id") else ""
         return start + ", ".join(parts)
 
-    # ---------- הטיפול בכל בקשה ----------
+    # ---------- Handling each request ----------
 
-    def _handle_reservation(self):
+    def _handle_reservation(self) -> str:
         """Collect the missing details, check the table, and ask for confirmation."""
-        if not self.data.get("restaurant") and self.restaurant:
-            # המסעדה שהמשתמש כבר שאל עליה בשיחה
-            self.data["restaurant"] = self.restaurant
         required = {
-            "restaurant": "באיזו מסעדה",
             "customer_name": "שם",
             "date": "תאריך",
             "time": "שעה",
@@ -593,33 +696,55 @@ class RestaurantChatbot:
 
         warning = ""
         for other in get_reservations_by_phone(self.db_path, self.data["phone"], self.data["date"]):
-            if other["date"] == self.data["date"]:
-                warning = f"\nשים לב: כבר יש לך הזמנה באותו יום, מספר {other['id']}."
-                break
+            if other["date"] != self.data["date"]:
+                continue
+            if other["time"] == self.data["time"]:
+                # The same day and time again is almost always a mistake: do not book twice.
+                self._reset()
+                return (
+                    f"כבר יש לך הזמנה ביום ובשעה האלה, הזמנה מספר {other['id']}.\n"
+                    "אם רוצים לשנות אותה, כתוב: תעדכן את ההזמנה שלי"
+                )
+            warning = f"\n\n⚠️ כבר יש לך הזמנה באותו יום בשעה {other['time']} (הזמנה {other['id']})"
+            break
         if not self.data.get("notes") and not self.notes_asked:
-            # שואלים על בקשה מיוחדת לפני האישור, כשאלה נפרדת
+            # The special request is a separate question, before the confirmation.
             self.notes_asked = True
             return self._ask(
                 "יש בקשה מיוחדת? למשל אלרגיה, יום הולדת או כיסא לתינוק. "
                 "אם אין, כתוב: אין"
             )
+        if not self.data.get("email") and not self.email_asked:
+            # An email for the confirmation is optional.
+            self.email_asked = True
+            return self._ask(
+                "לאיזה מייל לשלוח אישור על ההזמנה? אם לא צריך, כתוב: אין"
+            )
         return self._ask(
-            f"לאשר? {self._describe({**self.data, 'id': None})}, "
-            f"טלפון: {self.data['phone']}{warning}{self._hours_warning()}\n"
+            f"לאשר את ההזמנה ב-{self.restaurant_name}?\n\n"
+            f"{self._summary(self.data)}{warning}\n\n"
             "כתוב כן כדי לאשר, או לא כדי לבטל.",
             confirming=True,
         )
 
-    def _hours_warning(self):
-        """A warning line when the real opening hours could not be checked."""
-        if not self.hours_unverified:
-            return ""
-        return (
-            "\nשים לב: לא מצאתי באינטרנט את שעות הפתיחה ליום הזה, "
-            "ולכן לא יכולתי לוודא שהמסעדה פתוחה. כדאי לוודא בטלפון."
-        )
+    @staticmethod
+    def _summary(booking: dict) -> str:
+        """Describe a booking one detail per line, for the confirmation question."""
+        lines = [
+            f"שם: {booking['customer_name']}",
+            f"תאריך: {show_date(booking['date'])}",
+            f"שעה: {booking['time']}",
+            f"סועדים: {booking['party_size']}",
+            f"מקום ישיבה: {AREAS[booking['area']][0]}",
+        ]
+        if booking.get("notes"):
+            lines.append(f"בקשה מיוחדת: {booking['notes']}")
+        lines.append(f"טלפון: {booking['phone']}")
+        if booking.get("email"):
+            lines.append(f"מייל: {booking['email']}")
+        return "\n".join(lines)
 
-    def _handle_update(self):
+    def _handle_update(self) -> str:
         """Find the booking, check the new details, and ask for confirmation."""
         booking = self._find_booking()
         if isinstance(booking, str):
@@ -636,17 +761,46 @@ class RestaurantChatbot:
         if problem:
             return self._ask(problem)
         return self._ask(
-            f"לעדכן?\nהיום: {self._describe(booking)}\n"
-            f"אחרי: {self._describe({**booking, **changes})}{self._hours_warning()}",
+            f"לעדכן את הזמנה {booking['id']}?\n\n"
+            f"{self._changes_text(booking, changes)}\n\n"
+            "כתוב כן כדי לאשר, או לא כדי לבטל.",
             confirming=True,
         )
 
-    def _changes(self, booking: dict):
-        """The details the user gave that differ from the booking."""
+    def _changes(self, booking: dict) -> dict:
+        """Return the details the user gave that differ from the booking."""
         keys = ("party_size", "date", "time", "area", "notes")
         return {k: self.data[k] for k in keys if self.data.get(k) not in (None, booking[k])}
 
-    def _handle_cancellation(self):
+    @staticmethod
+    def _changes_text(booking: dict, changes: dict) -> str:
+        """Describe what changed, from the old value to the new one, one line per detail.
+
+        Sent to n8n for the update message.
+        """
+        def day(value):
+            return f"{date.fromisoformat(value):%d.%m.%Y}"
+
+        def area(value):
+            return AREAS[value][0] if value in AREAS else value
+
+        lines = []
+        if "date" in changes:
+            lines.append(f"במקום בתאריך {day(booking['date'])}, ההזמנה עכשיו בתאריך {day(changes['date'])}")
+        if "time" in changes:
+            lines.append(f"במקום בשעה {booking['time']}, ההזמנה עכשיו בשעה {changes['time']}")
+        if "party_size" in changes:
+            lines.append(f"כמות המוזמנים השתנתה מ-{booking['party_size']} ל-{changes['party_size']}")
+        if "area" in changes:
+            lines.append(f"מקום הישיבה השתנה: במקום {area(booking['area'])}, עכשיו {area(changes['area'])}")
+        if "notes" in changes:
+            if booking.get("notes"):
+                lines.append(f"הבקשה המיוחדת השתנתה מ\"{booking['notes']}\" ל\"{changes['notes']}\"")
+            else:
+                lines.append(f"נוספה בקשה מיוחדת: {changes['notes']}")
+        return "\n".join(lines)
+
+    def _handle_cancellation(self) -> str:
         """Find the booking, and ask for confirmation."""
         booking = self._find_booking()
         if isinstance(booking, str):
@@ -654,7 +808,7 @@ class RestaurantChatbot:
         self.data["reservation_id"] = booking["id"]
         return self._ask(f"לבטל? {self._describe(booking)}", confirming=True)
 
-    def _handle_my_bookings(self):
+    def _handle_my_bookings(self) -> str:
         """Show the user's upcoming bookings."""
         if not self.data.get("phone"):
             return self._ask("מה מספר הטלפון שבהזמנה?")
@@ -666,19 +820,20 @@ class RestaurantChatbot:
         self.phone = phone
         return "ההזמנות שלך:\n" + "\n".join(self._describe(b) for b in bookings)
 
-    def _execute(self):
+    def _execute(self) -> str:
         """The user said yes: check once more, save, and notify n8n."""
         action, data = self.action, self.data
 
         if action == "reservation":
-            # בודקים שוב, כי אולי מישהו אחר תפס את המקום בינתיים
+            # Check again: someone may have taken the seats in the meantime.
             problem = self._check_table(data)
             if problem:
                 return self._ask(problem)
             booking = {key: data[key] for key in
                        ("customer_name", "date", "time", "party_size", "area")}
             booking.update(contact=data["phone"], notes=data.get("notes"),
-                           restaurant=data.get("restaurant"))
+                           restaurant=self.restaurant_name, email=data.get("email"),
+                           telegram_chat_id=self.telegram_chat_id)
             booking["id"] = book_reservation(self.db_path, **booking)
             self.phone = data["phone"]
             self._notify_n8n(booking, "reservation")
@@ -690,6 +845,10 @@ class RestaurantChatbot:
         if not booking:
             self._reset()
             return "ההזמנה הזו כבר לא פעילה."
+        if self.telegram_chat_id and booking.get("telegram_chat_id") != self.telegram_chat_id:
+            # Updated or cancelled from Telegram: send this booking's messages there from now on.
+            set_telegram_chat(self.db_path, booking["id"], self.telegram_chat_id)
+            booking["telegram_chat_id"] = self.telegram_chat_id
 
         if action == "update":
             changes = self._changes(booking)
@@ -697,28 +856,49 @@ class RestaurantChatbot:
             if problem:
                 return self._ask(problem)
             update_reservation(self.db_path, booking["id"], **changes)
+            updated = {**booking, **changes}
+            # For n8n: the new details, and what changed.
+            self._notify_n8n(
+                {**{key: updated[key] for key in BOOKING_KEYS},
+                 "changed": sorted(changes),
+                 "original_date": booking["date"],
+                 "changes_text": self._changes_text(booking, changes)},
+                "update",
+            )
             self._reset()
-            return f"ההזמנה עודכנה! {self._describe({**booking, **changes})}"
+            return f"ההזמנה עודכנה! {self._describe(updated)}"
 
         cancel_reservation(self.db_path, booking["id"])
-        keys = ("id", "restaurant", "customer_name", "date", "time", "party_size",
-                "contact", "area", "notes")
-        self._notify_n8n({key: booking[key] for key in keys}, "cancellation")
+        self._notify_n8n({key: booking[key] for key in BOOKING_KEYS}, "cancellation")
         self._reset()
         return f"הזמנה מספר {booking['id']} בוטלה."
 
-    # ---------- שליחה ל-n8n ----------
+    # ---------- Notifying n8n ----------
 
     def _notify_n8n(self, data: dict, event: str):
-        """POST the event to n8n. A failure here must not break the chatbot."""
+        """POST an event to the n8n webhook. A failure here must not break the chatbot.
+
+        Args:
+            data: The booking details.
+            event: "reservation", "update", "cancellation" or "reminder".
+        """
         url = os.getenv("N8N_WEBHOOK_URL")
         if not url:
             return
+        payload = {**data, "event": event, "restaurant": self.restaurant_name}
+        if data.get("area") in AREAS:
+            # The seating area in Hebrew, for the messages in n8n.
+            payload["area_name"] = AREAS[data["area"]][0]
+        headers = {"Content-Type": "application/json"}
+        secret = os.getenv("N8N_WEBHOOK_SECRET")
+        if secret:
+            # n8n accepts only requests with this secret (Header Auth on the Webhook node).
+            headers[WEBHOOK_SECRET_HEADER] = secret
         try:
             request = urllib.request.Request(
                 url,
-                data=json.dumps({**data, "event": event}).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
+                data=json.dumps(payload).encode("utf-8"),
+                headers=headers,
                 method="POST",
             )
             urllib.request.urlopen(request, timeout=5).close()
@@ -726,18 +906,23 @@ class RestaurantChatbot:
             print(f"n8n notification failed: {error}")
 
 
-# ---------- תזכורות ----------
-def send_reminders(db_path: str, sender: "RestaurantChatbot"):
-    """Send a reminder to n8n for every booking whose reminder time has come."""
+# ---------- Reminders ----------
+
+def send_reminders(db_path: str, sender: RestaurantChatbot):
+    """Send a reminder event to n8n for every booking whose reminder is due.
+
+    Args:
+        db_path: Path to the restaurant's SQLite file.
+        sender: A chatbot, used only to send the events.
+    """
     for booking in get_reminders(db_path):
-        keys = ("id", "restaurant", "customer_name", "date", "time", "party_size",
-                "contact", "area", "notes")
-        sender._notify_n8n({key: booking[key] for key in keys}, "reminder")
-        mark_reminder_sent(db_path, booking["id"])
+        # Mark first, and send only if the mark succeeded, so no reminder is sent twice.
+        if mark_reminder_sent(db_path, booking["id"]):
+            sender._notify_n8n({key: booking[key] for key in BOOKING_KEYS}, "reminder")
 
 
 def reminder_loop(db_path: str):
-    """Check for due reminders once a minute, in the background."""
+    """Check for due reminders once a minute, forever. Run it in a background thread."""
     sender = RestaurantChatbot(db_path)
     while True:
         try:
@@ -746,7 +931,8 @@ def reminder_loop(db_path: str):
             print(f"reminder check failed: {error}")
         time.sleep(60)
 
-# ---------- הרצה בטרמינל ----------
+
+# ---------- Running in the terminal ----------
 
 if __name__ == "__main__":
     FOLDER = Path(__file__).parent

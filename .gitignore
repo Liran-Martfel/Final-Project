@@ -14,3 +14,6 @@ __pycache__/
 .vscode/
 backup/
 .ipynb_checkpoints/
+
+# Bot log (may contain customer messages)
+*.log
