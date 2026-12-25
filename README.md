@@ -7,7 +7,7 @@ Final project for the Advanced AI course: NLP theory, a vector database with Chr
 | Assignment | File | Description |
 |---|---|---|
 | 1 – Theory | [`Final_project_Assignment_1_Theory_Questions.pdf`](Final_project_Assignment_1_Theory_Questions.pdf) | Answers to theoretical NLP questions (tokenization, stemming vs. lemmatization, TF-IDF and more) |
-| 2 – Vector Database | `Final_project_Assignment_2_Vector_database.ipynb` | Semantic search over movie descriptions with ChromaDB |
+| 2 – Vector Database | `Final_project_Assignment_2_Vector_database.ipynb` + [`Assignment_2_screenshots/`](Assignment_2_screenshots/) | Semantic search over movie descriptions with ChromaDB |
 | 3 – RAG with a Word Document | [`Assignment_3_RAG_Word_Document/`](Assignment_3_RAG_Word_Document/) | RAG pipeline that loads a `.docx`, stores it in ChromaDB and answers questions about it with an LLM |
 | 4 – Restaurant AI Agent + n8n | [`Assignment_4_Restaurant_AI_Agent/`](Assignment_4_Restaurant_AI_Agent/) | Restaurant booking chatbot (Telegram, Gradio) with SQLite and an n8n workflow that sends Telegram, email and owner summaries |
 
@@ -19,6 +19,12 @@ Final project for the Advanced AI course: NLP theory, a vector database with Chr
 - Uses local embeddings (`all-MiniLM-L6-v2` via SentenceTransformers). No API key is needed.
 - Runs 8 meaning-based queries and prints the top 3 matches with their L2 distance and metadata.
 - Ends with a short analysis: the most relevant query, a good conceptual match, and a suggested relevance threshold (~0.68).
+
+**Query results with distances** (screenshots of the notebook output):
+
+![Queries 1-3](Assignment_2_screenshots/query_results_1.png)
+![Queries 4-6](Assignment_2_screenshots/query_results_2.png)
+![Queries 7-8](Assignment_2_screenshots/query_results_3.png)
 
 ---
 
