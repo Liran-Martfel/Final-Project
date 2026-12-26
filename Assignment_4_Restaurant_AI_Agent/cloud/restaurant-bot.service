@@ -1,0 +1,18 @@
+# The Telegram bot as a systemd service on the Google Cloud server.
+# Install: sudo cp restaurant-bot.service /etc/systemd/system/
+#          sudo systemctl daemon-reload && sudo systemctl enable --now restaurant-bot
+# Logs:    journalctl -u restaurant-bot
+[Unit]
+Description=Restaurant Telegram bot
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+User=liran_martfel
+WorkingDirectory=/home/liran_martfel/Final-Project/Assignment_4_Restaurant_AI_Agent
+ExecStart=/home/liran_martfel/Final-Project/Assignment_4_Restaurant_AI_Agent/.venv/bin/python -u my_restaurant_telegram.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

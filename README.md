@@ -94,6 +94,8 @@ In question 5 the model lists "the accelerationist approach" as a third policy a
 
 The booking system of one restaurant (Eat meat), with a Hebrew chatbot in a Telegram bot, a Gradio web UI or the terminal. Bookings are stored in SQLite, and every event is sent to an n8n workflow that notifies the customer and the owner. Full details, with screenshots, are in the [assignment folder's README](Assignment_4_Restaurant_AI_Agent/README.md) (in Hebrew).
 
+The bot and n8n run 24/7 on a free-tier Google Cloud server (Compute Engine `e2-micro`), with the bot as a systemd service and a nightly backup to Cloud Storage ([`cloud/`](Assignment_4_Restaurant_AI_Agent/cloud/)).
+
 - **Intent routing:** Gemini classifies each message as reservation, update, cancellation, my bookings, menu, hours, goodbye or general.
 - **Detail extraction:** Gemini pulls the name, date, time, party size, phone, seating area, special requests and email from natural language, over several messages if needed.
 - **Restaurant data from the database:** the name, menu, details and opening hours come from SQLite. Menu questions are answered by filtering the menu with SQL and letting Gemini phrase the answer (RAG over structured data). Bookings are checked against the opening hours, with the last booking an hour before closing.
@@ -115,4 +117,4 @@ Every push to the repository runs four checks on a clean GitHub machine ([`.gith
 
 ## Tech stack
 
-Python · LangChain · ChromaDB · Google Gemini · SentenceTransformers · Jupyter Notebook · Gradio · SQLite · n8n · Docker · Telegram Bot API · GitHub Actions
+Python · LangChain · ChromaDB · Google Gemini · SentenceTransformers · Jupyter Notebook · Gradio · SQLite · n8n · Docker · Telegram Bot API · GitHub Actions · Google Cloud (Compute Engine, Cloud Storage)
