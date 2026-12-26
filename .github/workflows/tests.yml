@@ -19,3 +19,14 @@ jobs:
         run: pip install langchain-core langchain-google-genai python-dotenv
       - name: Run tests
         run: python -m unittest test_restaurant -v
+
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scan for secrets
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
