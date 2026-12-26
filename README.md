@@ -1,5 +1,7 @@
 # Final Project – Advanced AI
 
+[![Tests](https://github.com/Liran-Martfel/Final-Project/actions/workflows/tests.yml/badge.svg)](https://github.com/Liran-Martfel/Final-Project/actions/workflows/tests.yml)
+
 Final project for the Advanced AI course: NLP theory, a vector database with ChromaDB, a RAG pipeline that answers questions about a Word document, and a restaurant AI agent that books tables and sends n8n notifications.
 
 ## Contents
@@ -102,6 +104,15 @@ The booking system of one restaurant (Eat meat), with a Hebrew chatbot in a Tele
 - **Privacy:** booking numbers are shown only to the owner, and every new request asks for the phone again.
 - **Tests:** 101 automated tests that run without calling Gemini.
 
+## Automated checks (GitHub Actions)
+
+Every push to the repository runs four checks on a clean GitHub machine ([`.github/workflows/tests.yml`](.github/workflows/tests.yml)). A green check next to a commit means all four passed.
+
+- **`restaurant-tests`:** runs the 101 tests of the restaurant bot. They need no API keys, so they also prove the code works on any machine, not only on mine.
+- **`secret-scan`:** scans every file and the whole commit history with gitleaks. It fails if an API key, token or password was committed, even one that was later deleted.
+- **`code-style`:** checks all the Python code and notebooks with ruff. It catches real mistakes such as unused imports, undefined names and syntax errors.
+- **`n8n-workflow`:** checks that the exported n8n workflow is valid and its connections are complete ([`check_n8n_workflow.py`](.github/scripts/check_n8n_workflow.py)). It also fails if the file still holds private data, such as a real Telegram chat ID or an email address.
+
 ## Tech stack
 
-Python · LangChain · ChromaDB · Google Gemini · SentenceTransformers · Jupyter Notebook · Gradio · SQLite · n8n · Docker · Telegram Bot API
+Python · LangChain · ChromaDB · Google Gemini · SentenceTransformers · Jupyter Notebook · Gradio · SQLite · n8n · Docker · Telegram Bot API · GitHub Actions
