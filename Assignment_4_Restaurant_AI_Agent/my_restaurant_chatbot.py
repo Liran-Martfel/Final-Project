@@ -1142,15 +1142,25 @@ def send_summaries(db_path: str, sender: RestaurantChatbot, now: datetime = None
 
 
 def reminder_loop(db_path: str):
-    """Once a minute, forever: send due reminders and owner summaries.
+    """Once a minute, forever: send due reminders to customers.
 
-    Run it in a background thread.
+    Run it in a background thread. Automatic owner summaries are turned off
+    (see the comment below).
     """
     sender = RestaurantChatbot(db_path)
     while True:
         try:
             send_reminders(db_path, sender)
-            send_summaries(db_path, sender)
+
+            # Owner summaries (optional, turned off):
+            # Sends the owner a daily summary every night at 22:00 and a weekly
+            # summary on Saturday night, by email through n8n. The summary covers
+            # bookings, arrivals, no-shows, cancellations and tomorrow's bookings.
+            # It is turned off on purpose: I don't need an email every day.
+            # The feature itself still works and is tested. To turn it on,
+            # remove the # from the next line. To send one summary by hand:
+            #     py test_n8n.py daily_summary
+            # send_summaries(db_path, sender)
         except Exception as error:
             print(f"reminder check failed: {error}")
         time.sleep(60)
